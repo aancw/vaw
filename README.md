@@ -1,39 +1,44 @@
 # vaw
 
-`vaw` turns an Obsidian vault into a static website. It reads Markdown and YAML, applies a publishing policy, then writes HTML, CSS, JavaScript, JSON, and selected media files. The generated site needs no server-side runtime or database.
+vaw turns an Obsidian vault into a static website. It reads Markdown notes and YAML configuration, applies your publishing rules, and writes a site you can host on any static file service.
 
-The Go generator supports Obsidian links and embeds, callouts, tags, Mermaid and math, search, backlinks, graphs, themes, and a local preview. See the [compatibility guide](docs/obsidian-compatibility.md) for supported syntax and limits.
+It supports Obsidian links and embeds, callouts, tags, Mermaid diagrams, math, full-text search, backlinks, and note graphs. See the [Obsidian compatibility guide](docs/obsidian-compatibility.md) for supported syntax and known limits.
 
-## Build locally
+## Build a site locally
 
-Use Go 1.24 or newer. Node.js is only needed to change frontend source or rebuild its embedded assets.
+You need Go 1.24 or newer. Node.js is only needed when changing the frontend or rebuilding its embedded assets.
+
+Build the executable and initialize a publishing project:
 
 ```sh
+mkdir -p bin
 go build -o ./bin/vaw ./cmd/vaw
 ./bin/vaw init ./my-notes
 ```
 
-The new project contains `vaw.yaml` and a sample homepage. Edit the settings and notes, then build from that config:
+The starter homepage is public. Edit `my-notes/content/index.md`, then add `publish: true` to other notes you want to publish. Build and preview the site:
 
 ```sh
-./bin/vaw --config ./my-notes/vaw.yaml
+./bin/vaw build --config ./my-notes/vaw.yaml
 ./bin/vaw serve --config ./my-notes/vaw.yaml
 ```
 
-Running vaw without a subcommand runs `build`. It reads `vaw.yaml` from the current directory by default. The full set of options and example values is in [`vaw.yaml.example`](vaw.yaml.example).
+Open the local address printed by `serve`. The generated site is in `dist/` by default. vaw reads its settings from `vaw.yaml`; see [`vaw.yaml.example`](vaw.yaml.example) for every option and an example value.
 
-To use an existing vault, keep its notes in place and create a separate publishing project:
+To publish an existing vault, initialize a separate project and point it at the vault:
 
 ```sh
 ./bin/vaw init ./publishing --vault ~/Documents/Obsidian
-./bin/vaw --config ./publishing/vaw.yaml
+./bin/vaw build --config ./publishing/vaw.yaml
 ```
 
-Read [Getting started](docs/getting-started.md) and [Publishing safely](docs/publishing.md) before building from a private vault. The publishing filter controls generated output; it does not protect private notes committed to Git history.
+Keep the generated output outside the vault. Publishing rules control what appears on the site, but they do not remove private notes from Git history. Review [Publishing safely](docs/publishing.md) before committing a vault to a public repository.
 
-## Cloudflare Pages
+## Deploy with Cloudflare Pages
 
-The [vaw-wiki repository](https://github.com/aancw/vaw-wiki) contains the Markdown guides, their `vaw.yaml`, and no generated site files. In Cloudflare Pages, connect that repository and set:
+The [vaw-wiki repository](https://github.com/aancw/vaw-wiki) is a working example of a Markdown content repository. It includes `vaw.yaml`; Cloudflare builds the static site from that configuration.
+
+Connect the repository to Cloudflare Pages and use these settings:
 
 | Setting | Value |
 | --- | --- |
@@ -42,21 +47,13 @@ The [vaw-wiki repository](https://github.com/aancw/vaw-wiki) contains the Markdo
 | Build output directory | `dist` |
 | Root directory | `/` or blank |
 
-Set `GOPROXY=direct` in the Pages build environment so Go resolves `@latest` from the vaw GitHub repository. Use the Pages v3 build image or set `GO_VERSION=1.24.3`. The bare command runs the default build and gets the site title, vault directory, and output directory from the wiki's `vaw.yaml`. Cloudflare creates `dist/`; generated output stays out of Git. When vaw publishes a stable Go module release, the command can be pinned to a version such as `go run github.com/aancw/vaw@v0.1.0`.
+Use a Cloudflare build image with Go 1.24 or newer. The command runs vaw's default build and reads the site title, content directory, and output directory from `vaw.yaml`; no extra environment variables or flags are needed. Go module metadata can take a little time to reflect a new vaw commit, so retry a build if it runs immediately after an update and downloads an older version. See the [Cloudflare Pages guide](https://github.com/aancw/vaw-wiki/blob/main/content/deployment/cloudflare-pages.md) for the full setup.
 
-Cloudflare's [build settings](https://developers.cloudflare.com/pages/configuration/build-configuration/) select the command and output directory. See the [Pages build image guide](https://developers.cloudflare.com/pages/configuration/build-image/) for supported Go versions.
+When vaw publishes stable releases, you can pin a version in the command, for example `go run github.com/aancw/vaw@v0.1.0`.
 
-## Guides
+## Documentation
 
-The `docs/` directory contains the product guides and local validation record:
-
-- [Installation and release status](docs/installation.md)
-- [Configuration](docs/configuration.md)
-- [CLI reference](docs/cli-reference.md)
-- [Obsidian compatibility](docs/obsidian-compatibility.md)
-- [Validation record and limits](docs/validation.md)
-
-The [starter project](starter/README.md) contains local sample notes and configuration. It is not a separately published template repository.
+The [vaw wiki](https://github.com/aancw/vaw-wiki) is the canonical user guide. This repository keeps a source-side copy of some guides alongside implementation, security, and validation notes. When a user-facing guide changes here, update its matching wiki page too.
 
 ## Development
 
@@ -66,8 +63,8 @@ go vet ./...
 go build ./cmd/vaw
 ```
 
-Frontend contributors can run `cd web && npm ci && npm run check && npm test && npm run build`. See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [security](SECURITY.md), and [contributing](CONTRIBUTING.md).
+To change the frontend, run `cd web && npm ci && npm run check && npm test && npm run build`. The build embeds frontend assets into the Go executable. See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [security](SECURITY.md), and [contributing](CONTRIBUTING.md).
 
-## Status
+## Project status
 
-The generator and local preview are under active development. Local validation is recorded in [docs/validation.md](docs/validation.md). Official release downloads and hosted deployments have not been verified; see the [roadmap](ROADMAP.md) for remaining work. vaw is released under the MIT License.
+Official release binaries are not published yet. Local validation and known limits are recorded in [`docs/validation.md`](docs/validation.md). vaw is licensed under the [MIT License](LICENSE).
