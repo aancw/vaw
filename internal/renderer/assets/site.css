@@ -224,6 +224,7 @@ h1 { margin: 0; font-size: clamp(2rem, 4vw, 2.65rem); }
 .chroma .s, .chroma .s1, .chroma .s2, .chroma .sb { color: #2856c5; }
 .chroma .c, .chroma .c1, .chroma .cm { color: var(--muted); font-style: italic; }
 .chroma .nf, .chroma .na { color: #32677a; }
+.chroma[data-lang="sh"] .cl, .chroma[data-lang="bash"] .cl { color: var(--accent-strong); }
 html[data-theme="dark"] .chroma .k, html[data-theme="dark"] .chroma .kc, html[data-theme="dark"] .chroma .kd, html[data-theme="dark"] .chroma .kn { color: #d0a8e3; }
 html[data-theme="dark"] .chroma .s, html[data-theme="dark"] .chroma .s1, html[data-theme="dark"] .chroma .s2, html[data-theme="dark"] .chroma .sb { color: #a9c0ff; }
 html[data-theme="dark"] .chroma .nf, html[data-theme="dark"] .chroma .na { color: #9acbdb; }
@@ -503,6 +504,7 @@ body.reader-mode .mobile-context { display: block; }
   .article-column { padding-inline: 1rem; }
   .article-header { margin-bottom: 1.6rem; }
   .prose pre { margin-right: -.2rem; margin-left: -.2rem; padding: .8rem; font-size: .78rem; }
+  .code-wrap pre { margin: 0; }
   .graph-workspace { padding-inline: 1rem; }
   .graph-toolbar { align-items: stretch; }
   .graph-toolbar label { flex: 1 1 8rem; }
