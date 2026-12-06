@@ -1,0 +1,5 @@
+# Review frontend source; embedded third-party bundles are generated artifacts.
+internal/renderer/assets/** linguist-generated=true
+internal/renderer/assets/*.js -diff -whitespace
+internal/renderer/assets/THIRD_PARTY_NOTICES.txt -whitespace
+web/package-lock.json linguist-generated=true

@@ -1,0 +1,86 @@
+# Copy this file to your content project's vaw.yaml and adjust the values.
+site:
+  title: My Notes
+  description: A notebook published with vaw.
+  base_url: "" # Set an absolute URL to enable sitemap and RSS output.
+  language: en
+  author: ""
+  favicon: "" # Local ICO, PNG, JPG, or WebP file, or an HTTP(S) URL.
+
+content:
+  directory: content
+  include: ["**/*.md"]
+  exclude: ["Private/**", "Templates/**"]
+
+output:
+  directory: dist
+
+publishing:
+  mode: explicit # explicit or implicit
+  frontmatter_key: publish
+  strict: true
+
+theme:
+  name: default # The only built-in theme. Use directory for trusted overrides.
+  appearance: system # system, light, or dark
+  typography: editorial # editorial, technical, or minimal
+  directory: "" # Example: theme
+  accent_color: "#2856c5"
+  content_width: 780px # Positive integer with px, ch, or rem units.
+  custom_css: "" # Example: theme/custom.css
+
+markdown:
+  transclusion: true
+  mermaid: true
+  math: true
+  max_transclusion_depth: 8 # Range: 1 through 32.
+  max_expanded_bytes: 8388608 # Range: 1024 through 67108864.
+
+assets:
+  policy: referenced # referenced, allowlist, or all
+  allowlist: [] # Example: ["Images/**", "Documents/*.pdf"]
+  follow_symlinks: false
+  external_downloads: false
+
+navigation:
+  explorer: true
+  breadcrumbs: true
+  tags: true
+  table_of_contents: true
+  sort_by: name # name or title
+
+search:
+  enabled: true
+  fuzzy: true
+  index_headings: true
+  index_content: true
+
+graph:
+  enabled: true
+  global: true
+  local: true
+  local_depth: 1 # Range: 1 through 5.
+  max_nodes: 1000 # Range: 1 through 10000.
+
+features:
+  backlinks: true
+  link_preview: true
+  reading_time: true
+  copy_code: true
+  rss: true
+  sitemap: true
+
+build:
+  incremental: true
+  cache_directory: .vaw/cache
+  concurrency: 0 # 0 selects a bounded automatic value; max: 256.
+
+deployment:
+  provider: static # static, cloudflare-pages, cloudflare-workers, or github-pages
+  production_branch: main
+  preview_indexing: false
+
+server:
+  host: 127.0.0.1
+  port: 8080 # Range: 1 through 65535.
+  live_reload: true

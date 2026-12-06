@@ -1,0 +1,12 @@
+site:
+  title: Fieldnotes
+  description: A working notebook for systems, software and security.
+content:
+  directory: content
+output:
+  directory: dist
+publishing:
+  mode: explicit
+  strict: true
+theme:
+  accent_color: "#2856c5"

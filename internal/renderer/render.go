@@ -1,0 +1,538 @@
+package renderer
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/aancw/vaw/internal/config"
+	"github.com/aancw/vaw/internal/content"
+)
+
+//go:embed assets/*
+var assets embed.FS
+
+type navNote struct {
+	Title, URL, Path, Context string
+	Folder, TagNames          string
+	Description               string
+	TagLabels                 []tagLabel
+	Active                    bool
+}
+type navFolder struct {
+	Name     string
+	Key      string
+	Folders  []*navFolder
+	Notes    []navNote
+	Open     bool
+	Count    int
+	children map[string]*navFolder
+}
+type crumb struct{ Name, URL string }
+type tagLabel struct{ Name, URL string }
+type tagEntry struct {
+	Name, URL, CountLabel string
+	Count                 int
+}
+type pageData struct {
+	SiteTitle, SiteDescription, Language                                                       string
+	Author, Title, Description, URL, HomeURL                                                   string
+	BasePath, BrowseURL, TagsURL, GraphPageURL                                                 string
+	Created, Updated                                                                           string
+	HTML                                                                                       template.HTML
+	Tags                                                                                       []string
+	TagLabels                                                                                  []tagLabel
+	TagEntries                                                                                 []tagEntry
+	Headings                                                                                   []content.Heading
+	Backlinks, Related, BrowseItems, ArchiveItems                                              []navNote
+	GraphNodes                                                                                 []navNote
+	Previous, Next                                                                             *navNote
+	Breadcrumbs                                                                                []crumb
+	Explorer                                                                                   *navFolder
+	HomeNotes                                                                                  []navNote
+	CSSURL, JSURL, SearchJSURL, GraphJSURL, DiagramJSURL, CustomCSSURL, MathCSSURL, FaviconURL string
+	SearchURL, GraphURL, LocalGraphURL, PreviewBase, CanonicalURL                              string
+	SearchFuzzy                                                                                bool
+	ArchiveHeading, ArchiveDescription                                                         string
+	PreviousPageURL, NextPageURL                                                               string
+	Appearance, Typography                                                                     string
+	AccentColor, ContentWidth                                                                  string
+	ReadingMinutes                                                                             int
+	ShowNoteList, ArchivePage, TagPage, GraphPage                                              bool
+	ArticlePage                                                                                bool
+	ShowAuthor, ShowTags, ShowReadingTime                                                      bool
+	ExplorerEnabled, BreadcrumbsEnabled, TOCEnabled                                            bool
+	SearchEnabled, GraphEnabled, PreviewEnabled, CopyCodeEnabled                               bool
+	MermaidEnabled, MathEnabled, GraphHasNodes                                                 bool
+	NoIndex, ShowPreviousNext, ShowRelated, ShowBacklinks                                      bool
+	PageNumber, PageCount                                                                      int
+}
+
+var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).Parse(`<!doctype html>
+<html lang="{{.Language}}" data-theme="{{.Appearance}}" data-typography="{{.Typography}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="{{if .Description}}{{.Description}}{{else}}{{.SiteDescription}}{{end}}">
+  {{if .Author}}<meta name="author" content="{{.Author}}">{{end}}
+  {{if .NoIndex}}<meta name="robots" content="noindex,nofollow">{{end}}
+  {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
+  <meta property="og:type" content="{{if .ArticlePage}}article{{else}}website{{end}}">
+  <meta property="og:title" content="{{.Title}}">
+  <meta property="og:description" content="{{if .Description}}{{.Description}}{{else}}{{.SiteDescription}}{{end}}">
+  {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
+  {{if .FaviconURL}}<link rel="icon" href="{{.FaviconURL}}">{{end}}
+  <title>{{.Title}} · {{.SiteTitle}}</title>
+  <link rel="stylesheet" href="{{.CSSURL}}">
+  {{if .MathCSSURL}}<link rel="stylesheet" href="{{.MathCSSURL}}">{{end}}
+  {{if .CustomCSSURL}}<link rel="stylesheet" href="{{.CustomCSSURL}}">{{end}}
+  <style>:root{--configured-accent:{{.AccentColor}};--reading-width:{{.ContentWidth}}}</style>
+</head>
+<body data-base-path="{{.BasePath}}" data-current-url="{{.URL}}" data-search-index="{{.SearchURL}}" data-search-script="{{.SearchJSURL}}" data-search-fuzzy="{{.SearchFuzzy}}" data-graph-script="{{.GraphJSURL}}" data-diagram-script="{{.DiagramJSURL}}" data-mermaid="{{.MermaidEnabled}}" data-math="{{.MathEnabled}}" data-preview-enabled="{{.PreviewEnabled}}" data-copy-code="{{.CopyCodeEnabled}}" data-link-preview="{{.PreviewEnabled}}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    {{if .ExplorerEnabled}}<button class="icon-button menu-toggle" type="button" aria-label="Open note explorer" aria-expanded="false" aria-controls="explorer">☰</button>{{end}}
+    <a class="brand" href="{{.HomeURL}}">{{.SiteTitle}}</a>
+    <nav class="site-links" aria-label="Site navigation">
+      <a href="{{.BrowseURL}}"{{if and .ArchivePage (not .TagPage) (ne .URL .TagsURL)}} aria-current="page"{{end}}>Browse</a>
+      {{if .ShowTags}}<a href="{{.TagsURL}}"{{if or .TagPage (eq .URL .TagsURL)}} aria-current="page"{{end}}>Tags</a>{{end}}
+      {{if .GraphEnabled}}<a href="{{.GraphPageURL}}"{{if .GraphPage}} aria-current="page"{{end}}>Graph</a>{{end}}
+    </nav>
+    <div class="topbar-spacer"></div>
+    {{if .SearchEnabled}}<button class="search-open" type="button" title="Search published notes" aria-keyshortcuts="Meta+k Control+k"><span aria-hidden="true">⌕</span><span class="search-trigger-label">Search</span><kbd aria-hidden="true">⌘ K</kbd></button>{{end}}
+    {{if .ArticlePage}}<details class="reading-menu js-only">
+      <summary class="icon-button" title="Reading preferences"><span aria-hidden="true">Aa</span><span class="visually-hidden">Reading preferences</span></summary>
+      <div class="reading-tools" role="group" aria-label="Reading preferences">
+        <button type="button" data-reading-scale="down" aria-label="Decrease text size">A−</button>
+        <button type="button" data-reading-scale="up" aria-label="Increase text size">A+</button>
+        <button type="button" class="wrap-code-toggle" aria-pressed="false">Wrap code</button>
+        <button type="button" class="reader-mode-toggle" aria-pressed="false">Reader mode</button>
+        {{if .LocalGraphURL}}<button class="graph-popup-open" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button>{{end}}
+      </div>
+    </details>{{end}}
+    <button class="icon-button theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme"><span aria-hidden="true">◐</span></button>
+    {{if .ArticlePage}}<div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>{{end}}
+  </header>
+  {{if not .ExplorerEnabled}}<nav class="mobile-standalone-links" aria-label="Site navigation on small screens"><a href="{{.BrowseURL}}"{{if and .ArchivePage (not .TagPage) (ne .URL .TagsURL)}} aria-current="page"{{end}}>Browse</a>{{if .ShowTags}}<a href="{{.TagsURL}}"{{if or .TagPage (eq .URL .TagsURL)}} aria-current="page"{{end}}>Tags</a>{{end}}{{if .GraphEnabled}}<a href="{{.GraphPageURL}}"{{if .GraphPage}} aria-current="page"{{end}}>Graph</a>{{end}}</nav>{{end}}
+  <div class="page-grid{{if and (not .ArticlePage) (not .ArchivePage) (not .GraphPage)}} no-context-layout{{end}}">
+    {{if .ExplorerEnabled}}<aside id="explorer" class="explorer" aria-label="Note explorer">
+      <div class="panel-heading"><span>Contents</span>{{if .Explorer}}<span class="quiet">{{.Explorer.Count}} {{if eq .Explorer.Count 1}}note{{else}}notes{{end}}</span>{{end}}</div>
+      <nav class="file-tree" aria-label="Notes">
+        {{if .Explorer}}{{template "folder" .Explorer}}{{else}}<p class="quiet empty">No published notes yet.</p>{{end}}
+      </nav>
+      <a class="browse-link" href="{{.BrowseURL}}">Browse all notes →</a>
+      <nav class="mobile-site-links" aria-label="More site pages"><a href="{{.BrowseURL}}">Browse</a>{{if .ShowTags}}<a href="{{.TagsURL}}">Tags</a>{{end}}{{if .GraphEnabled}}<a href="{{.GraphPageURL}}">Graph</a>{{end}}</nav>
+    </aside>{{end}}
+    <main id="main" class="article-column{{if not .ExplorerEnabled}} no-explorer{{end}}{{if .GraphPage}} graph-workspace{{end}}{{if .ArchivePage}} directory-page{{end}}" tabindex="-1">
+      <article>
+        {{if and .BreadcrumbsEnabled .Breadcrumbs}}<nav class="breadcrumbs" aria-label="Breadcrumb">
+          <a href="{{.HomeURL}}">Home</a>{{range .Breadcrumbs}}<span aria-hidden="true">/</span>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}{{end}}
+        </nav>{{end}}
+        <header class="article-header">
+          <h1>{{.Title}}</h1>
+          {{if .Description}}<p class="description">{{.Description}}</p>{{end}}
+          {{if or (and .ShowTags .Tags) (and .ShowReadingTime (gt .ReadingMinutes 0)) .Created .Updated .Author}}<div class="metadata">
+            {{if or (and .ShowReadingTime (gt .ReadingMinutes 0)) .Updated}}<span class="meta-times">{{if and .ShowReadingTime (gt .ReadingMinutes 0)}}{{.ReadingMinutes}} min read{{end}}{{if and .ShowReadingTime (gt .ReadingMinutes 0) .Updated}} · {{end}}{{if .Updated}}<time datetime="{{.Updated}}" data-relative="Updated">Updated {{.Updated}}</time>{{end}}</span>{{end}}
+            {{if .Created}}<span class="meta-created">Created <time datetime="{{.Created}}">{{.Created}}</time></span>{{end}}
+            {{if and .ShowTags .TagLabels}}<span class="metadata-tags">{{range .TagLabels}}<a class="tag" href="{{.URL}}">#{{.Name}}</a>{{end}}</span>{{end}}
+            {{if .Author}}<span class="meta-author">By {{.Author}}</span>{{end}}
+          </div>{{end}}
+        </header>
+        {{if and .TOCEnabled .Headings}}<details class="mobile-toc"><summary>On this page</summary><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></details>{{end}}
+        {{if .GraphPage}}
+          <section class="graph-page">
+            {{if .GraphHasNodes}}<div class="graph-toolbar js-only">
+              <label>Find note <input type="search" data-graph-search autocomplete="off"></label>
+              <label>Tag <select data-graph-tag><option value="">All tags</option></select></label>
+              <label>Folder <select data-graph-folder><option value="">All folders</option></select></label>
+              <button type="button" data-graph-zoom="out" aria-label="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in">+</button><button type="button" data-graph-reset>Reset</button>
+            </div>
+            <div class="graph-stage" data-graph-url="{{.GraphURL}}"><canvas class="graph-canvas" role="img" aria-label="Interactive graph of published note relationships"></canvas><p class="graph-status" role="status">Enable JavaScript to explore note relationships.</p><p class="graph-selection" data-graph-selected aria-live="polite">Select a node to inspect its connections.</p><aside class="graph-inspector" data-graph-inspector aria-label="Selected note" hidden></aside></div>
+            <details class="graph-fallback"><summary>Browse graph notes</summary><ul>{{range .GraphNodes}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></details>{{else}}<p>No published notes are available in this graph.</p>{{end}}
+          </section>
+        {{else if .ArchivePage}}
+          <section class="archive-list">
+            {{if .ArchiveDescription}}<p>{{.ArchiveDescription}}</p>{{end}}
+            {{if .TagEntries}}<ul class="tag-index" aria-label="Tags">{{range .TagEntries}}<li><a href="{{.URL}}">#{{.Name}}</a><span>{{.CountLabel}}</span></li>{{end}}</ul>{{end}}
+            {{if .ArchiveItems}}<ul class="archive-items" aria-label="Published notes">{{range .ArchiveItems}}<li data-folder="{{.Folder}}" data-tags="{{.TagNames}}"><a class="archive-title" href="{{.URL}}">{{.Title}}</a>{{if .Description}}<p class="archive-summary">{{.Description}}</p>{{end}}{{if or .Folder .TagLabels}}<p class="archive-meta">{{if .Folder}}<span class="archive-folder">{{.Folder}}</span>{{end}}{{range .TagLabels}}<a class="archive-tag" href="{{.URL}}">#{{.Name}}</a>{{end}}</p>{{end}}</li>{{end}}</ul>{{else if not .TagEntries}}<p class="empty-state">No notes are available here yet.</p>{{end}}
+            {{if or .PreviousPageURL .NextPageURL}}<nav class="pagination" aria-label="Browse pages">{{if .PreviousPageURL}}<a href="{{.PreviousPageURL}}">← Previous</a>{{end}}<span>Page {{.PageNumber}} of {{.PageCount}}</span>{{if .NextPageURL}}<a href="{{.NextPageURL}}">Next →</a>{{end}}</nav>{{end}}
+          </section>
+        {{else}}
+          <div class="prose">{{.HTML}}</div>
+        {{end}}
+        {{if .ShowNoteList}}<section class="home-notes"><h2>Notes</h2><ul>{{range .HomeNotes}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}
+        {{if .ShowPreviousNext}}<nav class="previous-next" aria-label="Note sequence">{{if .Previous}}<a class="previous-note" href="{{.Previous.URL}}"><span>Previous</span><strong>{{.Previous.Title}}</strong></a>{{end}}{{if .Next}}<a class="next-note" href="{{.Next.URL}}"><span>Next</span><strong>{{.Next.Title}}</strong></a>{{end}}</nav>{{end}}
+        {{if or (and .ShowRelated .Related) (and .ShowBacklinks .Backlinks)}}<details class="mobile-context"><summary>Linked notes</summary>{{if and .ShowRelated .Related}}<h2>Related notes</h2><ul>{{range .Related}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul>{{end}}{{if and .ShowBacklinks .Backlinks}}<h2>Linked from</h2><ul>{{range .Backlinks}}<li><a href="{{.URL}}">{{.Title}}</a>{{if .Context}}<br><small>{{.Context}}</small>{{end}}</li>{{end}}</ul>{{end}}</details>{{end}}
+      </article>
+    </main>
+    {{if .ArticlePage}}<aside class="context-panel" aria-label="Page outline and backlinks">
+      {{if and .TOCEnabled .Headings}}<section class="context-section"><h2>On this page</h2><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></section>{{end}}
+
+      {{if and .ShowRelated .Related}}<section class="context-section related-notes"><h2>Related notes</h2><ul>{{range .Related}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}
+      {{if .LocalGraphURL}}<section class="context-section local-graph" data-graph-url="{{.LocalGraphURL}}" data-current-url="{{.URL}}"><div class="local-graph-heading"><h2>Explore graph</h2><button class="graph-popup-open js-only" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button></div><div class="local-graph-stage"><canvas class="graph-canvas" role="img" aria-label="Local note relationships"></canvas></div><p class="graph-status" role="status">Enable JavaScript to explore nearby notes.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></section>{{end}}
+      {{if and .ShowBacklinks .Backlinks}}<section class="context-section backlinks"><h2>Linked from</h2><ul>{{range .Backlinks}}<li><a href="{{.URL}}">{{.Title}}</a>{{if .Context}}<br><small>{{.Context}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+    </aside>{{end}}
+  </div>
+  <footer class="site-footer"><span>Powered by <a href="https://github.com/aancw/vaw">vaw</a></span></footer>
+  {{if .SearchEnabled}}<dialog id="search-dialog" class="search-dialog" aria-label="Search published notes"><form method="dialog" class="search-form"><label for="search-input">Search notes</label><input id="search-input" type="search" autocomplete="off" aria-controls="search-results" aria-activedescendant=""><button type="submit" class="search-close" aria-label="Close search">Esc</button></form><p id="search-status" role="status" aria-live="polite">Search is ready.</p><ol id="search-results" role="listbox" aria-label="Search results"></ol><p class="search-shortcuts">↑ ↓ move · Enter open · Esc close</p></dialog>{{end}}
+  {{if and .ArticlePage .LocalGraphURL}}<dialog id="graph-dialog" class="graph-dialog" aria-labelledby="graph-dialog-title"><header class="graph-dialog-header"><h2 id="graph-dialog-title">Explore graph</h2><form method="dialog"><button class="graph-dialog-close" type="submit" autofocus>Close graph</button></form></header><div class="graph-popup-stage" data-graph-url="{{.LocalGraphURL}}"><div class="graph-toolbar"><button type="button" data-graph-zoom="out" aria-label="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in">+</button><button type="button" data-graph-reset>Reset</button></div><div class="graph-popup-canvas-wrapper"><canvas class="graph-canvas" role="img" aria-label="Interactive note relationships"></canvas></div><p class="graph-status" role="status">Open the graph to explore note relationships.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></div></dialog>{{end}}
+  <script src="{{.JSURL}}" defer></script>
+</body>
+</html>{{define "outline"}}{{$deep := false}}{{range .}}{{if le .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{else}}{{$deep = true}}{{end}}{{end}}{{if $deep}}<details class="toc-deeper"><summary>More headings</summary>{{range .}}{{if gt .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}{{end}}</details>{{end}}{{end}}{{define "folder"}}<ul class="tree-list">{{range .Folders}}<li><details data-folder-key="{{.Key}}"{{if .Open}} open{{end}}><summary title="{{.Name}}"><span class="folder-name">{{.Name}}</span>{{if .Count}}<span class="tree-count" aria-label="{{.Count}} {{if eq .Count 1}}note{{else}}notes{{end}}">{{.Count}}</span>{{end}}</summary>{{template "folder" .}}</details></li>{{end}}{{range .Notes}}<li><a class="note-link{{if .Active}} active{{end}}" href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}</ul>{{end}}`))
+
+// Render writes one static HTML document for each public note plus a static 404 page.
+// The caller is responsible for rendering into a staged output directory and swapping
+// it into place only after the complete build succeeds.
+func Render(dir string, cfg config.Config, site *content.Site) error {
+	if site == nil {
+		return fmt.Errorf("render: content site is nil")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("render: create output: %w", err)
+	}
+	pageTmpl, err := loadPageTemplate(cfg)
+	if err != nil {
+		return err
+	}
+	resourceURLs, err := publishThemeAssets(dir, cfg)
+	if err != nil {
+		return err
+	}
+
+	basePath := cfg.BasePath()
+	notes := make([]*content.Note, 0, len(site.Notes))
+	byPath := make(map[string]*content.Note, len(site.Notes))
+	byURL := make(map[string]*content.Note, len(site.Notes))
+	for _, note := range site.Notes {
+		if note == nil {
+			continue
+		}
+		if _, err := routePath(note.URL); err != nil {
+			return fmt.Errorf("render: note %q has unsafe route: %w", note.RelativePath, err)
+		}
+		key := strings.ToLower(filepath.ToSlash(strings.Trim(note.RelativePath, "/")))
+		if _, exists := byPath[key]; exists {
+			return fmt.Errorf("render: duplicate note source path %q", note.RelativePath)
+		}
+		byPath[key] = note
+		byURL[publicURL(basePath, note.URL)] = note
+		notes = append(notes, note)
+	}
+	sortNotes(notes, cfg.Navigation.SortBy)
+	navigation := newNavigationIndex(basePath, notes)
+
+	routes := make(map[string]string, len(notes)+len(notes)/browsePageSize+16)
+	for _, note := range notes {
+		out, _ := routePath(note.URL)
+		if err := claimRoute(routes, out, "note "+note.RelativePath); err != nil {
+			return err
+		}
+	}
+	rootPage := false
+	for _, note := range notes {
+		out, _ := routePath(note.URL)
+		if filepath.ToSlash(out) == "index.html" {
+			rootPage = true
+			continue
+		}
+	}
+	// Reserve every generated HTML route before writing anything, so a content
+	// route can never shadow a tag, browse, graph, or not-found page.
+	for _, route := range generatedRoutes(cfg, notes) {
+		if err := claimRoute(routes, route.path, route.owner); err != nil {
+			return err
+		}
+	}
+
+	searchURL, err := writeSearchIndex(dir, basePath, cfg, notes)
+	if err != nil {
+		return err
+	}
+	graph := buildRelationshipGraph(basePath, notes)
+	graphURL, localGraphURLs, err := writeGraphData(dir, basePath, cfg, notes, graph)
+	if err != nil {
+		return err
+	}
+	if err := writeTagPages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation); err != nil {
+		return err
+	}
+	if err := writeBrowsePages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation); err != nil {
+		return err
+	}
+	if cfg.Graph.Enabled && cfg.Graph.Global {
+		data := makePage(cfg, navigation.tree(nil), &content.Note{Title: "Note graph"}, publicURL(basePath, "/graph/"), resourceURLs, searchURL, graphURL, "", nil, false, false, true, 1, 1)
+		data.Breadcrumbs = []crumb{{Name: "Graph"}}
+		data.GraphPage = true
+		data.ExplorerEnabled = false
+		graphView := graph.publicGraph(cfg.Graph.MaxNodes)
+		data.GraphNodes = graphFallbackNodes(graphView)
+		data.GraphHasNodes = len(graphView.Nodes) > 0
+		if err := renderAt(dir, "graph/index.html", data, pageTmpl); err != nil {
+			return fmt.Errorf("render graph page: %w", err)
+		}
+	}
+	for index, note := range notes {
+		out, _ := routePath(note.URL)
+		pageURL := publicURL(basePath, note.URL)
+		localGraphURL := localGraphURLs[index]
+		data := makePage(cfg, navigation.tree(note), note, pageURL, resourceURLs, searchURL, graphURL, localGraphURL, indexPointer(index), false, false, false, 1, 1)
+		data.Previous, data.Next = adjacentNotes(basePath, notes, index)
+		data.Related = relatedNotes(basePath, note, byURL, byPath)
+		data.Backlinks = resolvedBacklinks(basePath, note, byURL)
+		data.HTML = template.HTML(note.HTML)
+		if err := renderAt(dir, out, data, pageTmpl); err != nil {
+			return fmt.Errorf("render %s: %w", note.RelativePath, err)
+		}
+		if err := writePreview(dir, out, note); err != nil {
+			return fmt.Errorf("render preview for %s: %w", note.RelativePath, err)
+		}
+	}
+	if !rootPage {
+		fallback := &content.Note{Title: cfg.Site.Title, Description: cfg.Site.Description}
+		if len(notes) == 0 {
+			fallback.HTML = `<p>No public notes have been published yet.</p>`
+		} else {
+			fallback.HTML = `<p>This site has no homepage note yet. Browse the published notes below.</p>`
+		}
+		data := makePage(cfg, navigation.tree(nil), fallback, basePath, resourceURLs, searchURL, graphURL, "", nil, false, false, false, 1, 1)
+		data.ShowNoteList = len(notes) > 0
+		for _, note := range notes[:min(12, len(notes))] {
+			data.HomeNotes = append(data.HomeNotes, navNote{Title: displayTitle(note), URL: publicURL(basePath, note.URL), Path: filepath.ToSlash(note.RelativePath)})
+		}
+		if err := renderAt(dir, "index.html", data, pageTmpl); err != nil {
+			return fmt.Errorf("render homepage: %w", err)
+		}
+	}
+	notFound := makePage(cfg, navigation.tree(nil), &content.Note{Title: "Page not found", HTML: `<p>The page you requested does not exist. Use the note explorer or browse published notes to continue.</p>`}, joinURL(basePath, "404.html"), resourceURLs, searchURL, graphURL, "", nil, false, false, false, 1, 1)
+	notFound.NoIndex = true
+	if err := renderAt(dir, "404.html", notFound, pageTmpl); err != nil {
+		return fmt.Errorf("render 404 page: %w", err)
+	}
+	return nil
+}
+
+func makePage(cfg config.Config, root *navFolder, note *content.Note, pageURL string, assets map[string]string, searchURL, graphURL, localGraphURL string, index *int, archive, tagPage, graphPage bool, pageNumber, pageCount int) pageData {
+	if note == nil {
+		note = &content.Note{Title: cfg.Site.Title}
+	}
+	title := displayTitle(note)
+	if strings.TrimSpace(note.Title) == "" {
+		title = cfg.Site.Title
+	}
+	data := pageData{
+		SiteTitle: cfg.Site.Title, SiteDescription: cfg.Site.Description,
+		Language: defaultString(cfg.Site.Language, "en"),
+		Author:   cfg.Site.Author, Title: title, Description: note.Description, URL: pageURL,
+		Created: note.Created, Updated: note.Updated,
+		HTML: template.HTML(note.HTML), Tags: append([]string(nil), note.Tags...), Headings: note.Headings,
+		Explorer: root, CSSURL: assets["site.css"], JSURL: assets["site.js"], SearchJSURL: assets["search.js"],
+		GraphJSURL: assets["graph.js"], DiagramJSURL: assets["diagrams.js"], CustomCSSURL: assets["custom.css"],
+		MathCSSURL: assets["katex.min.css"], FaviconURL: cfg.Site.Favicon,
+		Appearance: cfg.Theme.Appearance, Typography: cfg.Theme.Typography, AccentColor: cfg.Theme.AccentColor, ContentWidth: cfg.Theme.ContentWidth,
+		HomeURL: cfg.BasePath(), BasePath: cfg.BasePath(), BrowseURL: publicURL(cfg.BasePath(), "/browse/"),
+		TagsURL: publicURL(cfg.BasePath(), "/tags/"), GraphPageURL: publicURL(cfg.BasePath(), "/graph/"),
+		SearchURL: searchURL, GraphURL: graphURL, LocalGraphURL: localGraphURL, SearchFuzzy: cfg.Search.Fuzzy,
+		ShowAuthor: cfg.Site.Author != "", ShowTags: cfg.Navigation.Tags, ShowReadingTime: cfg.Features.ReadingTime,
+		ExplorerEnabled: cfg.Navigation.Explorer, BreadcrumbsEnabled: cfg.Navigation.Breadcrumbs, TOCEnabled: cfg.Navigation.TableOfContents,
+		SearchEnabled: cfg.Search.Enabled, GraphEnabled: cfg.Graph.Enabled && cfg.Graph.Global, PreviewEnabled: cfg.Features.LinkPreview,
+		CopyCodeEnabled: cfg.Features.CopyCode, NoIndex: note.NoIndex || (cfg.Preview && !cfg.Deployment.PreviewIndexing),
+		MermaidEnabled: cfg.Markdown.Mermaid, MathEnabled: cfg.Markdown.Math,
+		ShowPreviousNext: index != nil, ShowRelated: true, ShowBacklinks: cfg.Features.Backlinks,
+		ArchivePage: archive, TagPage: tagPage, GraphPage: graphPage, ArticlePage: index != nil, PageNumber: pageNumber, PageCount: pageCount,
+	}
+	if cfg.Theme.Appearance != "system" && cfg.Theme.Appearance != "light" && cfg.Theme.Appearance != "dark" {
+		data.Appearance = "system"
+	}
+	for _, tag := range note.Tags {
+		data.TagLabels = append(data.TagLabels, tagLabel{Name: tag, URL: publicURL(cfg.BasePath(), contentTagURL(tag))})
+	}
+	if note.Words > 0 {
+		data.ReadingMinutes = (note.Words + 219) / 220
+		if data.ReadingMinutes == 0 {
+			data.ReadingMinutes = 1
+		}
+	}
+	data.GraphEnabled = cfg.Graph.Enabled && cfg.Graph.Global
+	data.LocalGraphURL = localGraphURL
+	if note.RelativePath != "" {
+		data.CanonicalURL = canonicalURL(cfg, pageURL, data.NoIndex)
+	}
+	if note.RelativePath != "" {
+		data.Breadcrumbs = nil
+		parts := strings.Split(strings.TrimSuffix(filepath.ToSlash(note.RelativePath), ".md"), "/")
+		for _, part := range parts[:max(0, len(parts)-1)] {
+			data.Breadcrumbs = append(data.Breadcrumbs, crumb{Name: part})
+		}
+	}
+	return data
+}
+
+func newFolder(name string, key ...string) *navFolder {
+	folderKey := ""
+	if len(key) > 0 {
+		folderKey = key[0]
+	}
+	return &navFolder{Name: name, Key: folderKey, children: map[string]*navFolder{}}
+}
+func insertNote(root *navFolder, rel string, note navNote) {
+	path := strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(rel))
+	parts := strings.Split(path, "/")
+	folder := root
+	keyParts := []string{}
+	for _, part := range parts[:max(0, len(parts)-1)] {
+		keyParts = append(keyParts, part)
+		if folder.children[part] == nil {
+			folder.children[part] = newFolder(part, strings.Join(keyParts, "/"))
+		}
+		folder = folder.children[part]
+	}
+	folder.Notes = append(folder.Notes, note)
+}
+func sortFolder(folder *navFolder) error {
+	for _, child := range folder.children {
+		if err := sortFolder(child); err != nil {
+			return err
+		}
+		folder.Folders = append(folder.Folders, child)
+	}
+	sort.Slice(folder.Folders, func(i, j int) bool {
+		return strings.ToLower(folder.Folders[i].Name) < strings.ToLower(folder.Folders[j].Name)
+	})
+	sort.Slice(folder.Notes, func(i, j int) bool {
+		return strings.ToLower(folder.Notes[i].Title) < strings.ToLower(folder.Notes[j].Title)
+	})
+	folder.Count = len(folder.Notes)
+	for _, child := range folder.Folders {
+		folder.Count += child.Count
+	}
+	return nil
+}
+func setActive(folder *navFolder, url string) bool {
+	active := false
+	for i := range folder.Notes {
+		folder.Notes[i].Active = folder.Notes[i].URL == url
+		active = active || folder.Notes[i].Active
+	}
+	for _, child := range folder.Folders {
+		childActive := setActive(child, url)
+		active = active || childActive
+		if childActive {
+			child.Open = true
+		}
+	}
+	return active
+}
+
+func renderAt(root, rel string, data pageData, pageTmpl *template.Template) error {
+	if rel == "404.html" { // a note route may not shadow the generated not-found document.
+		if _, err := os.Lstat(filepath.Join(root, rel)); err == nil {
+			return fmt.Errorf("generated route collides with 404.html")
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	var buf bytes.Buffer
+	if err := pageTmpl.Execute(&buf, data); err != nil {
+		return err
+	}
+	return writeFile(path, buf.Bytes())
+}
+func routePath(route string) (string, error) {
+	if strings.ContainsAny(route, "\\?#") {
+		return "", fmt.Errorf("route contains a backslash, query, or fragment")
+	}
+	route = strings.Trim(route, "/")
+	if route == "" {
+		return "index.html", nil
+	}
+	segments := strings.Split(route, "/")
+	for i, segment := range segments {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil {
+			return "", fmt.Errorf("invalid URL-escaped path segment")
+		}
+		lower := strings.ToLower(decoded)
+		if !safeRouteSegment(decoded) || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%2e") {
+			return "", fmt.Errorf("invalid path segment")
+		}
+		segments[i] = decoded
+	}
+	return filepath.Join(append(segments, "index.html")...), nil
+}
+func safeRouteSegment(value string) bool {
+	if value == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\\x00<>:\"|?*") {
+		return false
+	}
+	device := strings.ToLower(strings.SplitN(strings.TrimRight(value, ". "), ".", 2)[0])
+	if device == "con" || device == "prn" || device == "aux" || device == "nul" {
+		return false
+	}
+	for i := 1; i <= 9; i++ {
+		if device == fmt.Sprintf("com%d", i) || device == fmt.Sprintf("lpt%d", i) {
+			return false
+		}
+	}
+	return true
+}
+func fingerprint(name string, data []byte) string {
+	sum := sha256.Sum256(data)
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	return base + "." + hex.EncodeToString(sum[:8]) + ext
+}
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+func publicURL(base, route string) string {
+	route = strings.TrimLeft(strings.ReplaceAll(route, "\\", "/"), "/")
+	if route == "" {
+		return base
+	}
+	return joinURL(base, route)
+}
+func joinURL(base, route string) string {
+	if base == "" {
+		base = "/"
+	}
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
+	}
+	return base + strings.TrimLeft(route, "/")
+}
+func displayTitle(note *content.Note) string {
+	if note.Title != "" {
+		return note.Title
+	}
+	if note.RelativePath != "" {
+		base := filepath.Base(note.RelativePath)
+		return strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	return "Untitled"
+}
+func defaultString(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}

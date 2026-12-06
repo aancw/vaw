@@ -1,0 +1,23 @@
+# Copy to .github/workflows/content-validation.yml in a vaw content repository.
+# The repository must pin a real release in vaw.lock before this workflow runs.
+name: Validate published notes
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out content
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and validate static output
+        run: bash build.sh

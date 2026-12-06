@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-05T21:23:15Z",
+  "go_version": "go1.27.4",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "results": [
+    {
+      "notes": 10000,
+      "cold_build_ms": 7957.385667,
+      "warm_build_ms": 1287.086458,
+      "changed_note_build_ms": 10076.65475,
+      "cold_cache_hit": false,
+      "warm_cache_hit": true,
+      "changed_cache_hit": false,
+      "peak_heap_bytes_sampled": 133021704,
+      "total_alloc_bytes": 11090155632,
+      "generated_files": 30169,
+      "output_bytes": 137301045,
+      "search_index_bytes": 2724770,
+      "search_index_available": true,
+      "graph_bytes": 3421283,
+      "graph_available": true
+    },
+    {
+      "notes": 50000,
+      "cold_build_ms": 75577.273209,
+      "warm_build_ms": 19949.122875,
+      "changed_note_build_ms": 89518.186041,
+      "cold_cache_hit": false,
+      "warm_cache_hit": true,
+      "changed_cache_hit": false,
+      "peak_heap_bytes_sampled": 627915168,
+      "total_alloc_bytes": 55314669592,
+      "generated_files": 150609,
+      "output_bytes": 662451090,
+      "search_index_bytes": 13845889,
+      "search_index_available": true,
+      "graph_bytes": 16906233,
+      "graph_available": true
+    }
+  ]
+}

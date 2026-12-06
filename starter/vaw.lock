@@ -1,0 +1,5 @@
+# Generated projects stay unconfigured until a real vaw release is pinned.
+# Run `vaw upgrade --version vX.Y.Z` after an official release is available.
+schema_version=1
+repository=
+version=

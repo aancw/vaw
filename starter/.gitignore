@@ -1,0 +1,8 @@
+dist/
+.vaw/
+node_modules/
+.DS_Store
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.env
+.env.*

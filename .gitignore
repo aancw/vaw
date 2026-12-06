@@ -1,0 +1,16 @@
+/bin/
+/vaw
+dist/
+.vaw/
+node_modules/
+/release/
+/artifacts/
+/vaw-bench
+.codex/
+/my-notes/
+.DS_Store
+.env
+.env.*
+.agents/
+.codex/
+.claude/

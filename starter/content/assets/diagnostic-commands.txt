@@ -1,0 +1,8 @@
+Network diagnostic command checklist
+
+Record the destination, timestamp and exact error before changing configuration.
+Remove credentials before sharing command output.
+
+dig example.com A
+dig example.com AAAA
+curl --connect-timeout 5 --verbose https://example.com/

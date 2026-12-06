@@ -1,0 +1,312 @@
+package renderer
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/aancw/vaw/internal/config"
+	"github.com/aancw/vaw/internal/content"
+)
+
+const searchShardSize = 1000
+const maxLocalGraphNodes = 120
+
+type searchDocument struct {
+	Title    string   `json:"title"`
+	URL      string   `json:"url"`
+	Aliases  []string `json:"aliases,omitempty"`
+	Headings []string `json:"headings,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Path     string   `json:"path"`
+	Content  string   `json:"content,omitempty"`
+}
+type searchManifest struct {
+	Version int      `json:"version"`
+	Count   int      `json:"count"`
+	Shards  []string `json:"shards"`
+}
+type graphNode struct {
+	ID     int      `json:"id"`
+	Label  string   `json:"label"`
+	URL    string   `json:"url"`
+	Tags   []string `json:"tags,omitempty"`
+	Folder string   `json:"folder,omitempty"`
+}
+type graphEdge struct {
+	From int `json:"from"`
+	To   int `json:"to"`
+}
+type graphData struct {
+	Nodes     []graphNode `json:"nodes"`
+	Edges     []graphEdge `json:"edges"`
+	Truncated bool        `json:"truncated,omitempty"`
+}
+type relationshipGraph struct {
+	nodes     []graphNode
+	edges     []graphEdge
+	byPath    map[string]int
+	byURL     map[string]int
+	adjacency [][]int
+	incident  [][]int
+}
+
+func writeSearchIndex(output, basePath string, cfg config.Config, notes []*content.Note) (string, error) {
+	if !cfg.Search.Enabled {
+		return "", nil
+	}
+	documents := make([]searchDocument, 0, len(notes))
+	for _, note := range notes {
+		if note == nil || note.NoIndex {
+			continue
+		}
+		doc := searchDocument{Title: displayTitle(note), URL: publicURL(basePath, note.URL), Aliases: note.Aliases, Tags: note.Tags, Path: filepath.ToSlash(note.RelativePath)}
+		if cfg.Search.IndexHeadings {
+			for _, heading := range note.Headings {
+				doc.Headings = append(doc.Headings, heading.Text)
+			}
+		}
+		if cfg.Search.IndexContent {
+			doc.Content = note.Text
+		}
+		documents = append(documents, doc)
+	}
+	manifest := searchManifest{Version: 1, Count: len(documents), Shards: []string{}}
+	for start, index := 0, 0; start < len(documents); start, index = start+searchShardSize, index+1 {
+		end := start + searchShardSize
+		if end > len(documents) {
+			end = len(documents)
+		}
+		name := fmt.Sprintf("%04d.json", index)
+		data, err := json.Marshal(documents[start:end])
+		if err != nil {
+			return "", fmt.Errorf("encode search shard: %w", err)
+		}
+		if err := writeFile(filepath.Join(output, "search", "shards", name), data); err != nil {
+			return "", fmt.Errorf("write search shard: %w", err)
+		}
+		manifest.Shards = append(manifest.Shards, joinURL(basePath, "search/shards/"+name))
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return "", fmt.Errorf("encode search manifest: %w", err)
+	}
+	if err := writeFile(filepath.Join(output, "search", "index.json"), data); err != nil {
+		return "", fmt.Errorf("write search manifest: %w", err)
+	}
+	return joinURL(basePath, "search/index.json"), nil
+}
+
+func buildRelationshipGraph(basePath string, notes []*content.Note) relationshipGraph {
+	g := relationshipGraph{nodes: make([]graphNode, len(notes)), byPath: make(map[string]int, len(notes)), byURL: make(map[string]int, len(notes)), adjacency: make([][]int, len(notes)), incident: make([][]int, len(notes))}
+	for i, note := range notes {
+		if note == nil {
+			continue
+		}
+		url := publicURL(basePath, note.URL)
+		g.nodes[i] = graphNode{ID: i, Label: displayTitle(note), URL: url, Tags: append([]string(nil), note.Tags...), Folder: filepath.ToSlash(filepath.Dir(note.RelativePath))}
+		if g.nodes[i].Folder == "." {
+			g.nodes[i].Folder = ""
+		}
+		g.byPath[normalizePath(note.RelativePath)] = i
+		g.byURL[url] = i
+	}
+	seen := make(map[[2]int]struct{})
+	for from, note := range notes {
+		if note == nil {
+			continue
+		}
+		for _, link := range note.Links {
+			to, ok := g.byPath[normalizePath(link.Target)]
+			if !ok {
+				to, ok = g.byURL[link.URL]
+			}
+			if !ok || from == to {
+				continue
+			}
+			key := [2]int{from, to}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			edgeIndex := len(g.edges)
+			g.edges = append(g.edges, graphEdge{From: from, To: to})
+			g.incident[from] = append(g.incident[from], edgeIndex)
+			g.incident[to] = append(g.incident[to], edgeIndex)
+			g.adjacency[from] = append(g.adjacency[from], to)
+			g.adjacency[to] = append(g.adjacency[to], from)
+		}
+	}
+	for _, neighbors := range g.adjacency {
+		sort.Ints(neighbors)
+	}
+	sort.Slice(g.edges, func(i, j int) bool {
+		if g.edges[i].From == g.edges[j].From {
+			return g.edges[i].To < g.edges[j].To
+		}
+		return g.edges[i].From < g.edges[j].From
+	})
+	for i := range g.incident {
+		g.incident[i] = nil
+	}
+	for edgeIndex, edge := range g.edges {
+		g.incident[edge.From] = append(g.incident[edge.From], edgeIndex)
+		g.incident[edge.To] = append(g.incident[edge.To], edgeIndex)
+	}
+	return g
+}
+
+func (g relationshipGraph) publicGraph(maxNodes int) graphData {
+	if maxNodes <= 0 {
+		maxNodes = len(g.nodes)
+	}
+	degree := make([]int, len(g.nodes))
+	for _, edge := range g.edges {
+		degree[edge.From]++
+		degree[edge.To]++
+	}
+	selected := make([]int, len(g.nodes))
+	for i := range selected {
+		selected[i] = i
+	}
+	sort.Slice(selected, func(i, j int) bool {
+		a, b := selected[i], selected[j]
+		if degree[a] == degree[b] {
+			aa, bb := strings.ToLower(g.nodes[a].Label), strings.ToLower(g.nodes[b].Label)
+			if aa == bb {
+				return g.nodes[a].URL < g.nodes[b].URL
+			}
+			return aa < bb
+		}
+		return degree[a] > degree[b]
+	})
+	truncated := len(selected) > maxNodes
+	if truncated {
+		selected = selected[:maxNodes]
+	}
+	keep := make(map[int]bool, len(selected))
+	for _, id := range selected {
+		keep[id] = true
+	}
+	sort.Slice(selected, func(i, j int) bool {
+		a, b := selected[i], selected[j]
+		aa, bb := strings.ToLower(g.nodes[a].Label), strings.ToLower(g.nodes[b].Label)
+		if aa == bb {
+			return g.nodes[a].URL < g.nodes[b].URL
+		}
+		return aa < bb
+	})
+	data := graphData{Truncated: truncated, Nodes: []graphNode{}, Edges: []graphEdge{}}
+	for _, id := range selected {
+		data.Nodes = append(data.Nodes, g.nodes[id])
+	}
+	for _, edge := range g.edges {
+		if keep[edge.From] && keep[edge.To] {
+			data.Edges = append(data.Edges, edge)
+		}
+	}
+	return data
+}
+
+func (g relationshipGraph) localGraph(id, depth int) graphData {
+	if id < 0 || id >= len(g.nodes) {
+		return graphData{}
+	}
+	selected := map[int]bool{id: true}
+	frontier := []int{id}
+	edgeSet := make(map[int]bool)
+	truncated := false
+	for level := 0; level < depth && len(frontier) > 0 && len(selected) < maxLocalGraphNodes; level++ {
+		next := []int{}
+		for _, current := range frontier {
+			for _, edgeIndex := range g.incident[current] {
+				edge := g.edges[edgeIndex]
+				neighbor := edge.From
+				if neighbor == current {
+					neighbor = edge.To
+				}
+				if selected[neighbor] {
+					edgeSet[edgeIndex] = true
+					continue
+				}
+				if len(selected) >= maxLocalGraphNodes {
+					truncated = true
+					break
+				}
+				selected[neighbor] = true
+				next = append(next, neighbor)
+				edgeSet[edgeIndex] = true
+			}
+		}
+		frontier = next
+	}
+	ids := make([]int, 0, len(selected))
+	for noteID := range selected {
+		ids = append(ids, noteID)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := ids[i], ids[j]
+		left, right := strings.ToLower(g.nodes[a].Label), strings.ToLower(g.nodes[b].Label)
+		if left == right {
+			return g.nodes[a].URL < g.nodes[b].URL
+		}
+		return left < right
+	})
+	data := graphData{Truncated: truncated, Nodes: []graphNode{}, Edges: []graphEdge{}}
+	for _, noteID := range ids {
+		data.Nodes = append(data.Nodes, g.nodes[noteID])
+	}
+	edgeIndices := make([]int, 0, len(edgeSet))
+	for edgeIndex := range edgeSet {
+		edgeIndices = append(edgeIndices, edgeIndex)
+	}
+	sort.Ints(edgeIndices)
+	for _, edgeIndex := range edgeIndices {
+		data.Edges = append(data.Edges, g.edges[edgeIndex])
+	}
+	return data
+}
+
+func writeGraphData(output, basePath string, cfg config.Config, notes []*content.Note, g relationshipGraph) (string, map[int]string, error) {
+	localURLs := make(map[int]string)
+	if !cfg.Graph.Enabled {
+		return "", localURLs, nil
+	}
+	globalURL := ""
+	if cfg.Graph.Global {
+		data, err := json.Marshal(g.publicGraph(cfg.Graph.MaxNodes))
+		if err != nil {
+			return "", nil, fmt.Errorf("encode graph: %w", err)
+		}
+		if err := writeFile(filepath.Join(output, "graph", "data.json"), data); err != nil {
+			return "", nil, fmt.Errorf("write graph data: %w", err)
+		}
+		globalURL = joinURL(basePath, "graph/data.json")
+	}
+	if cfg.Graph.Local {
+		for i, note := range notes {
+			if len(g.adjacency[i]) == 0 {
+				continue
+			}
+			data, err := json.Marshal(g.localGraph(i, cfg.Graph.LocalDepth))
+			if err != nil {
+				return "", nil, fmt.Errorf("encode local graph: %w", err)
+			}
+			sum := sha256.Sum256([]byte(note.URL))
+			name := hex.EncodeToString(sum[:12]) + ".json"
+			if err := writeFile(filepath.Join(output, "graph", "local", name), data); err != nil {
+				return "", nil, fmt.Errorf("write local graph: %w", err)
+			}
+			localURLs[i] = joinURL(basePath, "graph/local/"+name)
+		}
+	}
+	return globalURL, localURLs, nil
+}
+
+func normalizePath(value string) string {
+	return strings.ToLower(strings.Trim(filepath.ToSlash(value), "/"))
+}

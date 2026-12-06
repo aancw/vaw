@@ -1,0 +1,2 @@
+Local media fixture for the Fieldnotes rendering gallery.
+No remote request is needed to build or view this sample.
