@@ -112,11 +112,18 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
     {{if .ArticlePage}}<details class="reading-menu js-only">
       <summary class="icon-button" title="Reading preferences"><span aria-hidden="true">Aa</span><span class="visually-hidden">Reading preferences</span></summary>
       <div class="reading-tools" role="group" aria-label="Reading preferences">
-        <button type="button" data-reading-scale="down" aria-label="Decrease text size">A−</button>
-        <button type="button" data-reading-scale="up" aria-label="Increase text size">A+</button>
-        <button type="button" class="wrap-code-toggle" aria-pressed="false">Wrap code</button>
-        <button type="button" class="reader-mode-toggle" aria-pressed="false">Reader mode</button>
-        {{if .LocalGraphURL}}<button class="graph-popup-open" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button>{{end}}
+        <div class="reading-size-row" role="group" aria-label="Text size">
+          <span>Text size</span>
+          <div class="reading-size-buttons">
+            <button type="button" data-reading-scale="down" aria-label="Decrease text size">A−</button>
+            <button type="button" data-reading-scale="up" aria-label="Increase text size">A+</button>
+          </div>
+        </div>
+        <div class="reading-options">
+          <button type="button" class="wrap-code-toggle" aria-pressed="false">Wrap code</button>
+          <button type="button" class="reader-mode-toggle" aria-pressed="false">Reader mode</button>
+          {{if .LocalGraphURL}}<button class="graph-popup-open" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button>{{end}}
+        </div>
       </div>
     </details>{{end}}
     <button class="icon-button theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme"><span aria-hidden="true">◐</span></button>
