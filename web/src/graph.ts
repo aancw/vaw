@@ -1,3 +1,7 @@
+import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
+import "pixi.js/unsafe-eval";
+import { Application, Container, Graphics, Text } from "pixi.js";
+
 type GraphNode = { id: number; label: string; url: string; tags: string[]; folder: string };
 type GraphEdge = { from: number; to: number };
 type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; truncated?: boolean };
@@ -39,7 +43,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   const data: GraphData = { nodes: graphNodes, edges, truncated: raw.truncated === true };
   if (data.nodes.length > 1400 || data.edges.length > 12000) throw new Error("graph exceeds the interactive rendering limit");
   const app = new Application();
-  await app.init({ canvas, preference: ["webgl", "canvas"], backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), width: canvas.clientWidth || 640, height: canvas.clientHeight || 420 });
+  await app.init({ canvas, preference: "canvas", backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), width: canvas.clientWidth || 640, height: canvas.clientHeight || 420 });
   const graphCanvas = app.canvas;
   const graphStatus = status;
   const fitLocalGraph = root.classList.contains("local-graph");
@@ -347,6 +351,3 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
 }
 
 (window as any).VawGraph = { init };
-import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
-import { Application, Container, Graphics, Text } from "pixi.js";
-
