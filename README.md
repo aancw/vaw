@@ -2,7 +2,7 @@
 
 vaw turns an Obsidian vault into a static website. It reads Markdown notes and YAML configuration, applies your publishing rules, and writes a site you can host on any static file service.
 
-It supports Obsidian links and embeds, callouts, tags, Mermaid diagrams, math, full-text search, backlinks, and note graphs. See the [Obsidian compatibility guide](docs/obsidian-compatibility.md) for supported syntax and known limits.
+Read the live [vaw documentation](https://vaw.petruknisme.com/). vaw supports Obsidian links and embeds, callouts, tags, Mermaid diagrams, math, full-text search, backlinks, and note graphs. See the [Obsidian compatibility guide](docs/obsidian-compatibility.md) for supported syntax and known limits.
 
 ## Build a site locally
 
@@ -53,7 +53,7 @@ When vaw publishes stable releases, you can pin a version in the command, for ex
 
 ## Documentation
 
-The [vaw wiki](https://github.com/aancw/vaw-wiki) is the canonical user guide. This repository keeps a source-side copy of some guides alongside implementation, security, and validation notes. When a user-facing guide changes here, update its matching wiki page too.
+The [live vaw wiki](https://vaw.petruknisme.com/) is the canonical user guide; its Markdown source is in [aancw/vaw-wiki](https://github.com/aancw/vaw-wiki). This repository keeps a source-side copy of some guides alongside implementation, security, and validation notes. When a user-facing guide changes here, update its matching wiki page too.
 
 ## Development
 
