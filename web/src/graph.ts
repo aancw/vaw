@@ -39,7 +39,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   const data: GraphData = { nodes: graphNodes, edges, truncated: raw.truncated === true };
   if (data.nodes.length > 1400 || data.edges.length > 12000) throw new Error("graph exceeds the interactive rendering limit");
   const app = new Application();
-  await app.init({ canvas, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), width: canvas.clientWidth || 640, height: canvas.clientHeight || 420 });
+  await app.init({ canvas, preference: ["webgl", "canvas"], backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), width: canvas.clientWidth || 640, height: canvas.clientHeight || 420 });
   const graphCanvas = app.canvas;
   const graphStatus = status;
   const fitLocalGraph = root.classList.contains("local-graph");

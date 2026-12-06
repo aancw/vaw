@@ -178,7 +178,8 @@ document.querySelectorAll<HTMLElement>(".graph-stage[data-graph-url]").forEach(s
   const load = () => {
     const script = body.dataset.graphScript;
     if (!script) return;
-    void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(() => {
+    void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(error => {
+      console.error("vaw: global graph failed to initialize", error);
       const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "The graph could not be loaded.";
     });
   };
@@ -189,7 +190,8 @@ document.querySelectorAll<HTMLElement>(".local-graph[data-graph-url]").forEach(s
   const load = () => {
     const script = body.dataset.graphScript;
     if (!script) return;
-    void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(() => {
+    void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(error => {
+      console.error("vaw: local graph failed to initialize", error);
       const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "The local graph could not be loaded.";
     });
   };
@@ -213,7 +215,8 @@ document.querySelectorAll<HTMLButtonElement>(".graph-popup-open").forEach(button
     if (status) status.textContent = "Loading graph…";
     popupLoad = loadScript<GraphModule>(script, "VawGraph")
       .then(module => module.init(popupStage, popupStage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/"))
-      .catch(() => {
+      .catch(error => {
+        console.error("vaw: graph popup failed to initialize", error);
         popupLoad = undefined;
         if (status) status.textContent = "The graph could not be loaded. Close and reopen to retry.";
       });
