@@ -504,6 +504,12 @@ if (readingMenu) {
 
 // Right-align table columns whose body cells are overwhelmingly numeric.
 for (const table of document.querySelectorAll<HTMLTableElement>(".prose table")) {
+  if (!table.parentElement?.classList.contains("table-scroll")) {
+    const scroll = document.createElement("div");
+    scroll.className = "table-scroll";
+    table.parentNode?.insertBefore(scroll, table);
+    scroll.append(table);
+  }
   const rows = [...table.rows];
   const body = rows.slice(1);
   if (!body.length) continue;
