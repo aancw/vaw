@@ -224,7 +224,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       const active = (selected < 0 && hovered < 0) || node.id === selected || node.id === hovered || adjacent.has(node.id);
       const radius = Math.max(3.5 / Math.max(viewScale, .25), Math.min(11, 3.4 + Math.sqrt(node.degree) * .9)) + (node.id === hovered ? 2 : 0);
       nodeLayer.circle(node.x, node.y, radius).fill({ color: node.id === selected || node.id === hovered ? graphAccent : graphMuted, alpha: active ? 1 : .25 });
-      if (node.id === selected || node.id === hovered || node.degree >= 4 || data.nodes.length < 90 || search?.value || tag?.value || folder?.value) neededLabels.add(node.id);
+      if (fitLocalGraph ? node.id === hovered : node.id === selected || node.id === hovered || node.degree >= 4 || data.nodes.length < 90 || search?.value || tag?.value || folder?.value) neededLabels.add(node.id);
     }
     const placements: { label: Text; node: PositionedNode; radius: number }[] = [];
     for (const child of [...labelLayer.children]) {
