@@ -407,7 +407,7 @@ html[data-theme="dark"] .chroma .nc, html[data-theme="dark"] .chroma .nn, html[d
 .link-preview p { margin: .35rem 0 0; color: var(--muted); line-height: 1.45; }
 
 /* Footer */
-.site-footer { margin-top: 1rem; padding: 1rem 1.4rem 1.6rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .72rem; text-align: center; }
+.site-footer { position: fixed; z-index: 4; right: .75rem; bottom: .75rem; margin: 0; padding: .2rem .5rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .65rem; line-height: 1.4; box-shadow: var(--shadow-panel); }
 .site-footer a { color: var(--muted); }
 
 /* Typography presets */
