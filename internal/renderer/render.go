@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aancw/vaw/internal/config"
 	"github.com/aancw/vaw/internal/content"
@@ -31,12 +32,16 @@ type navFolder struct {
 	Name     string
 	Key      string
 	Folders  []*navFolder
+	Groups   []*navFolder
 	Notes    []navNote
 	Open     bool
 	Count    int
 	children map[string]*navFolder
 }
-type crumb struct{ Name, URL string }
+type crumb struct {
+	Name, URL string
+	Notes     []navNote
+}
 type tagLabel struct{ Name, URL string }
 type tagEntry struct {
 	Name, URL, CountLabel string
@@ -47,6 +52,9 @@ type pageData struct {
 	Author, Title, Description, URL, HomeURL                                                   string
 	BasePath, BrowseURL, TagsURL, GraphPageURL                                                 string
 	Created, Updated                                                                           string
+	CreatedAt, UpdatedAt                                                                       string
+	CreatedDatetime, UpdatedDatetime                                                           string
+	CreatedDisplay, UpdatedDisplay                                                             string
 	HTML                                                                                       template.HTML
 	Tags                                                                                       []string
 	TagLabels                                                                                  []tagLabel
@@ -99,40 +107,39 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
 </head>
 <body data-base-path="{{.BasePath}}" data-current-url="{{.URL}}" data-search-index="{{.SearchURL}}" data-search-script="{{.SearchJSURL}}" data-search-fuzzy="{{.SearchFuzzy}}" data-graph-script="{{.GraphJSURL}}" data-diagram-script="{{.DiagramJSURL}}" data-mermaid="{{.MermaidEnabled}}" data-math="{{.MathEnabled}}" data-preview-enabled="{{.PreviewEnabled}}" data-copy-code="{{.CopyCodeEnabled}}" data-link-preview="{{.PreviewEnabled}}">
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="topbar">
-    {{if .ExplorerEnabled}}<button class="icon-button menu-toggle" type="button" aria-label="Open note explorer" aria-expanded="false" aria-controls="explorer">☰</button>{{end}}
-    <a class="brand" href="{{.HomeURL}}">{{.SiteTitle}}</a>
+  <header class="topbar{{if .ExplorerEnabled}} has-explorer{{end}}">
+    <div class="brand-area">
+      {{if .ExplorerEnabled}}<button class="icon-button menu-toggle" type="button" aria-label="Open note explorer" aria-expanded="false" aria-controls="explorer"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>{{end}}
+      <a class="brand" href="{{.HomeURL}}"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7Z"/><path d="m7 9 5 3 5-3M12 12v6"/></svg><span>{{.SiteTitle}}</span></a>
+    </div>
+    <div class="header-main">
+    {{if .SearchEnabled}}<button class="search-open" type="button" title="Search published notes" aria-keyshortcuts="Meta+k Control+k"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="search-trigger-label">Search</span><kbd aria-hidden="true">⌘ K</kbd></button>{{end}}
+    <div class="topbar-spacer"></div>
     <nav class="site-links" aria-label="Site navigation">
       <a href="{{.BrowseURL}}"{{if and .ArchivePage (not .TagPage) (ne .URL .TagsURL)}} aria-current="page"{{end}}>Browse</a>
       {{if .ShowTags}}<a href="{{.TagsURL}}"{{if or .TagPage (eq .URL .TagsURL)}} aria-current="page"{{end}}>Tags</a>{{end}}
       {{if .GraphEnabled}}<a href="{{.GraphPageURL}}"{{if .GraphPage}} aria-current="page"{{end}}>Graph</a>{{end}}
     </nav>
-    <div class="topbar-spacer"></div>
-    {{if .SearchEnabled}}<button class="search-open" type="button" title="Search published notes" aria-keyshortcuts="Meta+k Control+k"><span aria-hidden="true">⌕</span><span class="search-trigger-label">Search</span><kbd aria-hidden="true">⌘ K</kbd></button>{{end}}
-    {{if .ArticlePage}}<details class="reading-menu js-only">
-      <summary class="icon-button" title="Reading preferences"><span aria-hidden="true">Aa</span><span class="visually-hidden">Reading preferences</span></summary>
-      <div class="reading-tools" role="group" aria-label="Reading preferences">
-        <div class="reading-size-row" role="group" aria-label="Text size">
-          <span>Text size</span>
-          <div class="reading-size-buttons">
-            <button type="button" data-reading-scale="down" aria-label="Decrease text size">A−</button>
-            <button type="button" data-reading-scale="up" aria-label="Increase text size">A+</button>
-          </div>
-        </div>
-        <div class="reading-options">
-          <button type="button" class="wrap-code-toggle" aria-pressed="false">Wrap code</button>
-          <button type="button" class="reader-mode-toggle" aria-pressed="false">Reader mode</button>
-          {{if .LocalGraphURL}}<button class="graph-popup-open" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button>{{end}}
-        </div>
-      </div>
-    </details>{{end}}
+    {{if .ArticlePage}}<button class="icon-button reading-menu-trigger js-only" type="button" title="Reading preferences" aria-label="Reading preferences" aria-haspopup="true" aria-expanded="false" aria-controls="reading-tools"><span aria-hidden="true">Aa</span></button>{{end}}
     <button class="icon-button theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme"><span aria-hidden="true">◐</span></button>
+    </div>
     {{if .ArticlePage}}<div class="reading-progress" aria-hidden="true"><span class="reading-progress-bar" data-reading-progress></span></div>{{end}}
   </header>
+  {{if .ArticlePage}}<div id="reading-tools" class="reading-tools" popover="auto" role="group" aria-label="Reading preferences">
+    <div class="reading-size-row" role="group" aria-label="Text size">
+      <span>Text size</span>
+      <div class="reading-size-buttons">
+        <button type="button" data-reading-scale="down" aria-label="Decrease text size">A−</button>
+        <button type="button" data-reading-scale="up" aria-label="Increase text size">A+</button>
+      </div>
+    </div>
+    <button class="icon-button wrap-code-toggle" type="button" aria-label="Toggle code wrapping" title="Wrap code" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 10h10a3 3 0 0 1 3 3v1m0 0-3-3m3 3 3-3M4 18h16"/></svg><span>Wrap code</span></button>
+    <button class="icon-button reader-mode-toggle" type="button" aria-label="Toggle reader mode" title="Reader mode" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14m0-14C9.5 4.8 6.2 4 3 4v14c3.2 0 6.5.8 9 3m0-14c2.5-2.2 5.8-3 9-3v14c-3.2 0-6.5.8-9 3"/></svg><span>Reader mode</span></button>
+  </div>{{end}}
   {{if not .ExplorerEnabled}}<nav class="mobile-standalone-links" aria-label="Site navigation on small screens"><a href="{{.BrowseURL}}"{{if and .ArchivePage (not .TagPage) (ne .URL .TagsURL)}} aria-current="page"{{end}}>Browse</a>{{if .ShowTags}}<a href="{{.TagsURL}}"{{if or .TagPage (eq .URL .TagsURL)}} aria-current="page"{{end}}>Tags</a>{{end}}{{if .GraphEnabled}}<a href="{{.GraphPageURL}}"{{if .GraphPage}} aria-current="page"{{end}}>Graph</a>{{end}}</nav>{{end}}
   <div class="page-grid{{if and (not .ArticlePage) (not .ArchivePage) (not .GraphPage)}} no-context-layout{{end}}">
     {{if .ExplorerEnabled}}<aside id="explorer" class="explorer" aria-label="Note explorer">
-      <div class="panel-heading"><span>Contents</span>{{if .Explorer}}<span class="quiet">{{.Explorer.Count}} {{if eq .Explorer.Count 1}}note{{else}}notes{{end}}</span>{{end}}</div>
+      <div class="panel-heading"><span>Notebook</span>{{if .Explorer}}<span class="quiet">{{.Explorer.Count}} {{if eq .Explorer.Count 1}}note{{else}}notes{{end}}</span>{{end}}</div>
       <nav class="file-tree" aria-label="Notes">
         {{if .Explorer}}{{template "folder" .Explorer}}{{else}}<p class="quiet empty">No published notes yet.</p>{{end}}
       </nav>
@@ -141,34 +148,34 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
     </aside>{{end}}
     <main id="main" class="article-column{{if not .ExplorerEnabled}} no-explorer{{end}}{{if .GraphPage}} graph-workspace{{end}}{{if .ArchivePage}} directory-page{{end}}" tabindex="-1">
       <article>
+        {{if and .TOCEnabled .Headings}}<details class="mobile-toc"><summary>On this page</summary><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></details>{{end}}
         {{if and .BreadcrumbsEnabled .Breadcrumbs}}<nav class="breadcrumbs" aria-label="Breadcrumb">
-          <a href="{{.HomeURL}}">Home</a>{{range .Breadcrumbs}}<span aria-hidden="true">/</span>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}{{end}}
+          <a href="{{.HomeURL}}">Home</a>{{range .Breadcrumbs}}<span aria-hidden="true">/</span>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else if .Notes}}<details class="breadcrumb-folder"><summary>{{.Name}}</summary><nav class="breadcrumb-folder-menu" aria-label="{{.Name}} notes">{{range .Notes}}<a href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav></details>{{else}}<span>{{.Name}}</span>{{end}}{{end}}
         </nav>{{end}}
         <header class="article-header">
           <h1>{{.Title}}</h1>
           {{if .Description}}<p class="description">{{.Description}}</p>{{end}}
           {{if or (and .ShowTags .Tags) (and .ShowReadingTime (gt .ReadingMinutes 0)) .Created .Updated .Author}}<div class="metadata">
-            {{if or (and .ShowReadingTime (gt .ReadingMinutes 0)) .Updated}}<span class="meta-times">{{if and .ShowReadingTime (gt .ReadingMinutes 0)}}{{.ReadingMinutes}} min read{{end}}{{if and .ShowReadingTime (gt .ReadingMinutes 0) .Updated}} · {{end}}{{if .Updated}}<time datetime="{{.Updated}}" data-relative="Updated">Updated {{.Updated}}</time>{{end}}</span>{{end}}
-            {{if .Created}}<span class="meta-created">Created <time datetime="{{.Created}}">{{.Created}}</time></span>{{end}}
+            {{if or (and .ShowReadingTime (gt .ReadingMinutes 0)) .Updated}}<span class="meta-times">{{if and .ShowReadingTime (gt .ReadingMinutes 0)}}{{.ReadingMinutes}} min read{{end}}{{if and .ShowReadingTime (gt .ReadingMinutes 0) .Updated}} · {{end}}{{if .Updated}}Last updated <time datetime="{{.UpdatedDatetime}}">{{.UpdatedDisplay}}</time>{{end}}</span>{{end}}
+            {{if .Created}}<span class="meta-created">Created <time datetime="{{.CreatedDatetime}}">{{.CreatedDisplay}}</time></span>{{end}}
             {{if and .ShowTags .TagLabels}}<span class="metadata-tags">{{range .TagLabels}}<a class="tag" href="{{.URL}}">#{{.Name}}</a>{{end}}</span>{{end}}
             {{if .Author}}<span class="meta-author">By {{.Author}}</span>{{end}}
           </div>{{end}}
         </header>
-        {{if and .TOCEnabled .Headings}}<details class="mobile-toc"><summary>On this page</summary><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></details>{{end}}
         {{if .GraphPage}}
           <section class="graph-page">
             {{if .GraphHasNodes}}<div class="graph-toolbar js-only">
               <label>Find note <input type="search" data-graph-search autocomplete="off"></label>
               <label>Tag <select data-graph-tag><option value="">All tags</option></select></label>
               <label>Folder <select data-graph-folder><option value="">All folders</option></select></label>
-              <button type="button" data-graph-zoom="out" aria-label="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in">+</button><button type="button" data-graph-reset>Reset</button>
+              <button type="button" data-graph-zoom="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in" title="Zoom in">+</button><button class="graph-icon-button" type="button" data-graph-reset aria-label="Reset graph" title="Reset graph"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/></svg></button>
             </div>
             <div class="graph-stage" data-graph-url="{{.GraphURL}}"><canvas class="graph-canvas" role="img" aria-label="Interactive graph of published note relationships"></canvas><p class="graph-status" role="status">Enable JavaScript to explore note relationships.</p><p class="graph-selection" data-graph-selected aria-live="polite">Select a node to inspect its connections.</p><aside class="graph-inspector" data-graph-inspector aria-label="Selected note" hidden></aside></div>
-            <details class="graph-fallback"><summary>Browse graph notes</summary><ul>{{range .GraphNodes}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></details>{{else}}<p>No published notes are available in this graph.</p>{{end}}
+            <details class="graph-fallback" open><summary>Browse graph notes</summary><ul>{{range .GraphNodes}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></details>{{else}}<p>No published notes are available in this graph.</p>{{end}}
           </section>
         {{else if .ArchivePage}}
           <section class="archive-list">
-            {{if .ArchiveDescription}}<p>{{.ArchiveDescription}}</p>{{end}}
+            {{if .ArchiveDescription}}<p class="archive-description">{{.ArchiveDescription}}</p>{{end}}
             {{if .TagEntries}}<ul class="tag-index" aria-label="Tags">{{range .TagEntries}}<li><a href="{{.URL}}">#{{.Name}}</a><span>{{.CountLabel}}</span></li>{{end}}</ul>{{end}}
             {{if .ArchiveItems}}<ul class="archive-items" aria-label="Published notes">{{range .ArchiveItems}}<li data-folder="{{.Folder}}" data-tags="{{.TagNames}}"><a class="archive-title" href="{{.URL}}">{{.Title}}</a>{{if .Description}}<p class="archive-summary">{{.Description}}</p>{{end}}{{if or .Folder .TagLabels}}<p class="archive-meta">{{if .Folder}}<span class="archive-folder">{{.Folder}}</span>{{end}}{{range .TagLabels}}<a class="archive-tag" href="{{.URL}}">#{{.Name}}</a>{{end}}</p>{{end}}</li>{{end}}</ul>{{else if not .TagEntries}}<p class="empty-state">No notes are available here yet.</p>{{end}}
             {{if or .PreviousPageURL .NextPageURL}}<nav class="pagination" aria-label="Browse pages">{{if .PreviousPageURL}}<a href="{{.PreviousPageURL}}">← Previous</a>{{end}}<span>Page {{.PageNumber}} of {{.PageCount}}</span>{{if .NextPageURL}}<a href="{{.NextPageURL}}">Next →</a>{{end}}</nav>{{end}}
@@ -182,19 +189,19 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
       </article>
     </main>
     {{if .ArticlePage}}<aside class="context-panel" aria-label="Page outline and backlinks">
-      {{if and .TOCEnabled .Headings}}<section class="context-section"><h2>On this page</h2><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></section>{{end}}
+      {{if and .TOCEnabled .Headings}}<section class="context-section page-outline"><h2>On this page</h2><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></section>{{end}}
 
       {{if and .ShowRelated .Related}}<section class="context-section related-notes"><h2>Related notes</h2><ul>{{range .Related}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}
-      {{if .LocalGraphURL}}<section class="context-section local-graph" data-graph-url="{{.LocalGraphURL}}" data-current-url="{{.URL}}"><div class="local-graph-heading"><h2>Explore graph</h2><button class="graph-popup-open js-only" type="button" aria-haspopup="dialog" aria-controls="graph-dialog">Open graph</button></div><div class="local-graph-stage"><canvas class="graph-canvas" role="img" aria-label="Local note relationships"></canvas></div><p class="graph-status" role="status">Enable JavaScript to explore nearby notes.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></section>{{end}}
+      {{if .LocalGraphURL}}<section class="context-section local-graph" data-graph-url="{{.LocalGraphURL}}" data-current-url="{{.URL}}"><div class="local-graph-heading"><h2>Explore graph</h2></div><div class="local-graph-stage"><canvas class="graph-canvas" role="img" aria-label="Local note relationships"></canvas><button class="graph-popup-open graph-popup-open-stage js-only" type="button" aria-label="Open graph fullscreen" title="Open graph fullscreen" aria-haspopup="dialog" aria-controls="graph-dialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg></button></div><p class="graph-status" role="status">Enable JavaScript to explore nearby notes.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></section>{{end}}
       {{if and .ShowBacklinks .Backlinks}}<section class="context-section backlinks"><h2>Linked from</h2><ul>{{range .Backlinks}}<li><a href="{{.URL}}">{{.Title}}</a>{{if .Context}}<br><small>{{.Context}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
     </aside>{{end}}
   </div>
   <footer class="site-footer"><span>Powered by <a href="https://github.com/aancw/vaw">vaw</a></span></footer>
   {{if .SearchEnabled}}<dialog id="search-dialog" class="search-dialog" aria-label="Search published notes"><form method="dialog" class="search-form"><label for="search-input">Search notes</label><input id="search-input" type="search" autocomplete="off" aria-controls="search-results" aria-activedescendant=""><button type="submit" class="search-close" aria-label="Close search">Esc</button></form><p id="search-status" role="status" aria-live="polite">Search is ready.</p><ol id="search-results" role="listbox" aria-label="Search results"></ol><p class="search-shortcuts">↑ ↓ move · Enter open · Esc close</p></dialog>{{end}}
-  {{if and .ArticlePage .LocalGraphURL}}<dialog id="graph-dialog" class="graph-dialog" aria-labelledby="graph-dialog-title"><header class="graph-dialog-header"><h2 id="graph-dialog-title">Explore graph</h2><form method="dialog"><button class="graph-dialog-close" type="submit" autofocus>Close graph</button></form></header><div class="graph-popup-stage" data-graph-url="{{.LocalGraphURL}}"><div class="graph-toolbar"><button type="button" data-graph-zoom="out" aria-label="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in">+</button><button type="button" data-graph-reset>Reset</button></div><div class="graph-popup-canvas-wrapper"><canvas class="graph-canvas" role="img" aria-label="Interactive note relationships"></canvas></div><p class="graph-status" role="status">Open the graph to explore note relationships.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></div></dialog>{{end}}
+  {{if and .ArticlePage .LocalGraphURL}}<dialog id="graph-dialog" class="graph-dialog" aria-labelledby="graph-dialog-title"><header class="graph-dialog-header"><h2 id="graph-dialog-title">Explore graph</h2><form method="dialog"><button class="graph-dialog-close graph-icon-button" type="submit" aria-label="Close graph" title="Close graph" autofocus><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 6-12 12M6 6l12 12"/></svg></button></form></header><div class="graph-popup-stage" data-graph-url="{{.LocalGraphURL}}"><div class="graph-toolbar"><button type="button" data-graph-zoom="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-graph-zoom="in" aria-label="Zoom in" title="Zoom in">+</button><button class="graph-icon-button" type="button" data-graph-reset aria-label="Reset graph" title="Reset graph"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/></svg></button></div><div class="graph-popup-canvas-wrapper"><canvas class="graph-canvas" role="img" aria-label="Interactive note relationships"></canvas></div><p class="graph-status" role="status">Open the graph to explore note relationships.</p><p class="graph-selection" data-graph-selected aria-live="polite"></p><a class="graph-open-link" data-graph-open hidden>Open note</a></div></dialog>{{end}}
   <script src="{{.JSURL}}" defer></script>
 </body>
-</html>{{define "outline"}}{{$deep := false}}{{range .}}{{if le .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{else}}{{$deep = true}}{{end}}{{end}}{{if $deep}}<details class="toc-deeper"><summary>More headings</summary>{{range .}}{{if gt .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}{{end}}</details>{{end}}{{end}}{{define "folder"}}<ul class="tree-list">{{range .Folders}}<li><details data-folder-key="{{.Key}}"{{if .Open}} open{{end}}><summary title="{{.Name}}"><span class="folder-name">{{.Name}}</span>{{if .Count}}<span class="tree-count" aria-label="{{.Count}} {{if eq .Count 1}}note{{else}}notes{{end}}">{{.Count}}</span>{{end}}</summary>{{template "folder" .}}</details></li>{{end}}{{range .Notes}}<li><a class="note-link{{if .Active}} active{{end}}" href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}</ul>{{end}}`))
+</html>{{define "outline"}}{{$deep := false}}{{range .}}{{if le .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{else}}{{$deep = true}}{{end}}{{end}}{{if $deep}}<details class="toc-deeper"><summary>More headings</summary>{{range .}}{{if gt .Level 3}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}{{end}}</details>{{end}}{{end}}{{define "folder"}}<ul class="tree-list">{{range .Groups}}<li class="navigation-group"><details data-folder-key="{{.Key}}"{{if .Open}} open{{end}}><summary><span class="folder-name">{{.Name}}</span></summary>{{template "folder" .}}</details></li>{{end}}{{range .Folders}}<li><details data-folder-key="{{.Key}}"{{if .Open}} open{{end}}><summary title="{{.Name}}"><span class="folder-name">{{.Name}}</span>{{if .Count}}<span class="tree-count" aria-label="{{.Count}} {{if eq .Count 1}}note{{else}}notes{{end}}">{{.Count}}</span>{{end}}</summary>{{template "folder" .}}</details></li>{{end}}{{range .Notes}}<li><a class="note-link{{if .Active}} active{{end}}" href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}</ul>{{end}}`))
 
 // Render writes one static HTML document for each public note plus a static 404 page.
 // The caller is responsible for rendering into a staged output directory and swapping
@@ -235,7 +242,8 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 		notes = append(notes, note)
 	}
 	sortNotes(notes, cfg.Navigation.SortBy)
-	navigation := newNavigationIndex(basePath, notes)
+	notes = orderNavigation(notes, cfg.Navigation.Groups)
+	navigation := newNavigationIndex(basePath, notes, cfg.Navigation.Groups...)
 
 	routes := make(map[string]string, len(notes)+len(notes)/browsePageSize+16)
 	for _, note := range notes {
@@ -287,12 +295,28 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 			return fmt.Errorf("render graph page: %w", err)
 		}
 	}
+	sequences := make(map[string][]*content.Note)
+	sequenceIndexes := make(map[*content.Note]int)
+	if len(cfg.Navigation.Groups) == 0 {
+		for _, note := range notes {
+			folder := filepath.Dir(note.RelativePath)
+			sequenceIndexes[note] = len(sequences[folder])
+			sequences[folder] = append(sequences[folder], note)
+		}
+	}
 	for index, note := range notes {
 		out, _ := routePath(note.URL)
 		pageURL := publicURL(basePath, note.URL)
 		localGraphURL := localGraphURLs[index]
 		data := makePage(cfg, navigation.tree(note), note, pageURL, resourceURLs, searchURL, graphURL, localGraphURL, indexPointer(index), false, false, false, 1, 1)
-		data.Previous, data.Next = adjacentNotes(basePath, notes, index)
+		sequence := notes
+		sequenceIndex := index
+		if len(cfg.Navigation.Groups) == 0 {
+			// Without a curated order, keep the sequence inside the current folder.
+			sequence = sequences[filepath.Dir(note.RelativePath)]
+			sequenceIndex = sequenceIndexes[note]
+		}
+		data.Previous, data.Next = adjacentNotes(basePath, sequence, sequenceIndex)
 		data.Related = relatedNotes(basePath, note, byURL, byPath)
 		data.Backlinks = resolvedBacklinks(basePath, note, byURL)
 		data.HTML = template.HTML(note.HTML)
@@ -339,7 +363,7 @@ func makePage(cfg config.Config, root *navFolder, note *content.Note, pageURL st
 		SiteTitle: cfg.Site.Title, SiteDescription: cfg.Site.Description,
 		Language: defaultString(cfg.Site.Language, "en"),
 		Author:   cfg.Site.Author, Title: title, Description: note.Description, URL: pageURL,
-		Created: note.Created, Updated: note.Updated,
+		Created: note.Created, Updated: note.Updated, CreatedAt: note.CreatedAt, UpdatedAt: note.UpdatedAt,
 		HTML: template.HTML(note.HTML), Tags: append([]string(nil), note.Tags...), Headings: note.Headings,
 		Explorer: root, CSSURL: assets["site.css"], JSURL: assets["site.js"], SearchJSURL: assets["search.js"],
 		GraphJSURL: assets["graph.js"], DiagramJSURL: assets["diagrams.js"], CustomCSSURL: assets["custom.css"],
@@ -356,6 +380,14 @@ func makePage(cfg config.Config, root *navFolder, note *content.Note, pageURL st
 		ShowPreviousNext: index != nil, ShowRelated: true, ShowBacklinks: cfg.Features.Backlinks,
 		ArchivePage: archive, TagPage: tagPage, GraphPage: graphPage, ArticlePage: index != nil, PageNumber: pageNumber, PageCount: pageCount,
 	}
+	data.CreatedDatetime, data.CreatedDisplay = displayMetadataDate(note.Created, note.CreatedAt)
+	// Keep heading metadata intact for link resolution; the outline starts with
+	// sections below the page title, including for custom template consumers.
+	data.Headings = append([]content.Heading(nil), note.Headings...)
+	if len(data.Headings) > 0 && data.Headings[0].Level == 1 && content.MatchesTitleHeading(title, data.Headings[0].Text) {
+		data.Headings = data.Headings[1:]
+	}
+	data.UpdatedDatetime, data.UpdatedDisplay = displayMetadataDate(note.Updated, note.UpdatedAt)
 	if cfg.Theme.Appearance != "system" && cfg.Theme.Appearance != "light" && cfg.Theme.Appearance != "dark" {
 		data.Appearance = "system"
 	}
@@ -376,11 +408,51 @@ func makePage(cfg config.Config, root *navFolder, note *content.Note, pageURL st
 	if note.RelativePath != "" {
 		data.Breadcrumbs = nil
 		parts := strings.Split(strings.TrimSuffix(filepath.ToSlash(note.RelativePath), ".md"), "/")
+		folder := root
 		for _, part := range parts[:max(0, len(parts)-1)] {
-			data.Breadcrumbs = append(data.Breadcrumbs, crumb{Name: part})
+			var child *navFolder
+			if folder != nil {
+				child = folder.children[part]
+				if child == nil {
+					for name, candidate := range folder.children {
+						if strings.EqualFold(name, part) {
+							child = candidate
+							break
+						}
+					}
+				}
+			}
+			item := crumb{Name: part}
+			if child != nil {
+				item.Notes = append([]navNote(nil), child.Notes...)
+			}
+			data.Breadcrumbs = append(data.Breadcrumbs, item)
+			folder = child
 		}
 	}
 	return data
+}
+
+func displayMetadataDate(date, timestamp string) (string, string) {
+	if timestamp != "" {
+		if value, err := time.Parse(time.RFC3339Nano, timestamp); err == nil {
+			_, offset := value.Zone()
+			zone := "UTC"
+			if offset != 0 {
+				sign := "+"
+				if offset < 0 {
+					sign = "-"
+					offset = -offset
+				}
+				zone = fmt.Sprintf("UTC%s%02d:%02d", sign, offset/3600, (offset%3600)/60)
+			}
+			return timestamp, fmt.Sprintf("%s at %s %s", value.Format("Jan 2, 2006"), value.Format("3:04 PM"), zone)
+		}
+	}
+	if value, err := time.Parse("2006-01-02", date); err == nil {
+		return date, value.Format("Jan 2, 2006")
+	}
+	return date, date
 }
 
 func newFolder(name string, key ...string) *navFolder {
@@ -435,6 +507,9 @@ func setActive(folder *navFolder, url string) bool {
 		if childActive {
 			child.Open = true
 		}
+	}
+	for _, group := range folder.Groups {
+		active = setActive(group, url) || active
 	}
 	return active
 }

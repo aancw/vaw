@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/aancw/vaw/internal/content"
 	"github.com/aancw/vaw/internal/server"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 func Execute(version string) error { return New(version).Execute() }
@@ -158,13 +160,15 @@ func New(version string) *cobra.Command {
 				}
 				if verbose || name == "check" {
 					printDiagnostics(cmd, site)
+				} else {
+					printWarnings(cmd, site)
 				}
 				if result != nil {
 					fmt.Fprintf(cmd.OutOrStdout(), "Built %s in %s\n", result.Output, result.Duration.Round(1e6))
 				}
 			}
-			if name == "check" && len(site.Diagnostics) > 0 {
-				return fmt.Errorf("validation found %d diagnostic(s)", len(site.Diagnostics))
+			if name == "check" && countDiagnosticErrors(site.Diagnostics) > 0 {
+				return fmt.Errorf("validation found %d error(s)", countDiagnosticErrors(site.Diagnostics))
 			}
 			if name == "serve" {
 				ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -223,6 +227,9 @@ func New(version string) *cobra.Command {
 		return e
 	}})
 	root.AddCommand(cfgCmd)
+	root.AddCommand(&cobra.Command{Use: "setup", Short: "Interactively create vaw.yaml for an existing vault", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		return setupConfig(filename, cmd)
+	}})
 	projectCommands(root, load, &filename, &jsonOutput, version)
 	var external, deployment string
 	initCmd := &cobra.Command{Use: "init [directory]", Short: "Initialize a safe, explicit-publishing project", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -243,6 +250,113 @@ func New(version string) *cobra.Command {
 	initCmd.Flags().StringVar(&deployment, "deployment", "", "Deployment target: cloudflare, cloudflare-workers, github-pages or static")
 	root.AddCommand(initCmd)
 	return root
+}
+
+func setupConfig(filename string, cmd *cobra.Command) error {
+	if err := rejectSymlinkPath(filename); err != nil {
+		return err
+	}
+	if info, err := os.Stat(filepath.Dir(filename)); err != nil {
+		return fmt.Errorf("configuration directory %s: %w", filepath.Dir(filename), err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("configuration parent %s is not a directory", filepath.Dir(filename))
+	}
+	if _, err := os.Lstat(filename); err == nil {
+		return fmt.Errorf("%s already exists; setup will not overwrite it", filename)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	c := config.Defaults()
+	c.Publishing.Mode = "implicit"
+	configPath, err := filepath.Abs(filename)
+	if err != nil {
+		return err
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	c.Content.Directory, err = filepath.Rel(filepath.Dir(configPath), workingDirectory)
+	if err != nil {
+		return err
+	}
+	if err := promptSetupConfig(cmd, &c); err != nil {
+		return err
+	}
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("invalid setup configuration: %w", err)
+	}
+	vaultDirectory := c.Content.Directory
+	if !filepath.IsAbs(vaultDirectory) {
+		vaultDirectory = filepath.Join(filepath.Dir(configPath), vaultDirectory)
+	}
+	if info, err := os.Stat(vaultDirectory); err != nil {
+		return fmt.Errorf("vault directory %s: %w", c.Content.Directory, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("vault directory %s is not a directory", c.Content.Directory)
+	}
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("encode configuration: %w", err)
+	}
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("%s already exists; setup will not overwrite it", filename)
+		}
+		return err
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(filename)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(filename)
+		return closeErr
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Created %s. Run vaw serve to preview your vault.\n", filename)
+	return nil
+}
+
+func promptSetupConfig(cmd *cobra.Command, c *config.Config) error {
+	reader := bufio.NewReader(cmd.InOrStdin())
+	read := func(label, fallback string) (string, error) {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s [%s]: ", label, fallback)
+		line, err := reader.ReadString('\n')
+		if err != nil && len(line) == 0 {
+			return "", fmt.Errorf("setup needs interactive input: %w", err)
+		}
+		value := strings.TrimSpace(line)
+		if value == "" {
+			value = fallback
+		}
+		return value, nil
+	}
+	var err error
+	if c.Site.Title, err = read("Site title", c.Site.Title); err != nil {
+		return err
+	}
+	if c.Content.Directory, err = read("Vault directory", c.Content.Directory); err != nil {
+		return err
+	}
+	if c.Output.Directory, err = read("Output directory", c.Output.Directory); err != nil {
+		return err
+	}
+	if c.Site.BaseURL, err = read("Site base URL (optional)", ""); err != nil {
+		return err
+	}
+	for {
+		if c.Publishing.Mode, err = read("Publishing mode (explicit or implicit)", c.Publishing.Mode); err != nil {
+			return err
+		}
+		if c.Publishing.Mode == "explicit" || c.Publishing.Mode == "implicit" {
+			break
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "Choose explicit or implicit.")
+	}
+	return nil
 }
 
 func previewHandler(dir, escapedBase string) http.Handler {
@@ -267,8 +381,30 @@ func previewHandler(dir, escapedBase string) http.Handler {
 }
 func printDiagnostics(cmd *cobra.Command, s *content.Site) {
 	for _, d := range s.Diagnostics {
-		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s: %s\n", d.Path, d.Code, d.Message)
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s: %s: %s\n", d.SeverityLevel(), diagnosticPath(d), d.Code, d.Message)
 	}
+}
+func printWarnings(cmd *cobra.Command, s *content.Site) {
+	for _, d := range s.Diagnostics {
+		if !d.IsError() {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s: %s: %s\n", d.SeverityLevel(), diagnosticPath(d), d.Code, d.Message)
+		}
+	}
+}
+func diagnosticPath(d content.Diagnostic) string {
+	if d.Line > 0 {
+		return fmt.Sprintf("%s:%d", d.Path, d.Line)
+	}
+	return d.Path
+}
+func countDiagnosticErrors(diagnostics []content.Diagnostic) int {
+	count := 0
+	for _, diagnostic := range diagnostics {
+		if diagnostic.IsError() {
+			count++
+		}
+	}
+	return count
 }
 func initialize(dir, vault, version, deployment string, cmd *cobra.Command) error {
 	if _, e := projectFiles(dir, deployment); e != nil {
@@ -321,7 +457,7 @@ func initialize(dir, vault, version, deployment string, cmd *cobra.Command) erro
 		}
 	}
 	// Quote user paths rather than interpolating YAML scalars.
-	conf := fmt.Sprintf("site:\n  title: My Notes\ncontent:\n  directory: %s\noutput:\n  directory: %s\npublishing:\n  mode: explicit\n  frontmatter_key: publish\n  strict: true\n", strconv.Quote(c.Content.Directory), strconv.Quote(c.Output.Directory))
+	conf := fmt.Sprintf("site:\n  title: My Notes\ncontent:\n  directory: %s\noutput:\n  directory: %s\npublishing:\n  mode: explicit\n  frontmatter_key: publish\n  strict: false\n", strconv.Quote(c.Content.Directory), strconv.Quote(c.Output.Directory))
 	if deployment != "" {
 		conf += "deployment:\n  provider: " + deployment + "\n  production_branch: main\n  preview_indexing: false\n"
 	}
@@ -385,7 +521,10 @@ func rejectSymlinkPath(p string) error {
 	for x := abs; ; x = filepath.Dir(x) {
 		info, e := os.Lstat(x)
 		if e == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("initialization refuses symlink path: %s", x)
+			resolved, resolveErr := filepath.EvalSymlinks(x)
+			if resolveErr != nil || !allowedSystemPathAlias(x, resolved) {
+				return fmt.Errorf("initialization refuses symlink path: %s", x)
+			}
 		}
 		if e != nil && !os.IsNotExist(e) {
 			return e
@@ -395,4 +534,10 @@ func rejectSymlinkPath(p string) error {
 		}
 	}
 	return nil
+}
+
+func allowedSystemPathAlias(path, resolved string) bool {
+	aliases := map[string]string{"/tmp": "/private/tmp", "/var": "/private/var"}
+	expected, ok := aliases[filepath.Clean(path)]
+	return ok && filepath.Clean(resolved) == expected
 }

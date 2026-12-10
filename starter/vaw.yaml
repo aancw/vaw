@@ -7,6 +7,6 @@ output:
   directory: dist
 publishing:
   mode: explicit
-  strict: true
+  strict: false
 theme:
   accent_color: "#2856c5"

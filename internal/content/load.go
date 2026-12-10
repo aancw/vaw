@@ -70,6 +70,7 @@ type parsedNote struct {
 	note         *Note
 	root         *ast.Document
 	source       []byte
+	lineOffset   int
 	assets       map[string]Asset
 	ids          map[string]string
 	headingNodes map[string]ast.Node
@@ -312,7 +313,7 @@ func Load(opts Options) (*Site, error) {
 		current.ids, current.note.Headings = indexHeadings(current.root, current.source, current, registry)
 		for alias := range aliasKeys(current.note.Aliases) {
 			if len(registry.byKey[alias]) > 1 {
-				addDiagnostic(site, current, "ambiguous-alias", "an alias matches multiple published notes")
+				addDiagnostic(site, current, nil, "ambiguous-alias", "an alias matches multiple published notes")
 			}
 		}
 	}
@@ -487,11 +488,11 @@ func processSourceFile(root *os.Root, f sourceFile, frontmatterKey, mode string,
 	if err != nil {
 		return sourceResult{err: fmt.Errorf("%s: %w", f.rel, err)}
 	}
-	note.Created, err = dateMetadata(metadata, "created")
+	note.Created, note.CreatedAt, err = dateMetadata(metadata, "created")
 	if err != nil {
 		return sourceResult{err: fmt.Errorf("%s: %w", f.rel, err)}
 	}
-	note.Updated, err = dateMetadata(metadata, "updated")
+	note.Updated, note.UpdatedAt, err = dateMetadata(metadata, "updated")
 	if err != nil {
 		return sourceResult{err: fmt.Errorf("%s: %w", f.rel, err)}
 	}
@@ -523,7 +524,8 @@ func processSourceFile(root *os.Root, f sourceFile, frontmatterKey, mode string,
 	transformCallouts(doc, body)
 	parsed := &parsedNote{
 		note: note, source: body, root: doc, assets: map[string]Asset{},
-		ids: map[string]string{}, blockNodes: map[string]ast.Node{}, blockAnchors: map[string]*BlockAnchor{},
+		lineOffset: frontmatterLineOffset(data),
+		ids:        map[string]string{}, blockNodes: map[string]ast.Node{}, blockAnchors: map[string]*BlockAnchor{},
 		headingNodes: map[string]ast.Node{},
 	}
 	assignBlockAnchors(parsed, markers)
@@ -546,28 +548,50 @@ func processSourceFile(root *os.Root, f sourceFile, frontmatterKey, mode string,
 	return sourceResult{parsed: parsed, inputBytes: inputBytes}
 }
 
-func dateMetadata(meta map[string]any, key string) (string, error) {
+func frontmatterLineOffset(data []byte) int {
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if !bytes.HasPrefix(data, []byte("---\n")) {
+		return 0
+	}
+	end := bytes.Index(data[4:], []byte("\n---"))
+	if end < 0 {
+		return 0
+	}
+	bodyStart := 4 + end + len("\n---")
+	if bodyStart < len(data) && data[bodyStart] == '\n' {
+		bodyStart++
+	}
+	return bytes.Count(data[:bodyStart], []byte("\n"))
+}
+
+func dateMetadata(meta map[string]any, key string) (string, string, error) {
 	value, ok := meta[key]
 	if !ok || value == nil {
-		return "", nil
+		return "", "", nil
 	}
 	var date time.Time
+	var timestamp string
 	switch v := value.(type) {
 	case time.Time:
 		date = v
+		if v.Hour() != 0 || v.Minute() != 0 || v.Second() != 0 || v.Nanosecond() != 0 {
+			timestamp = v.Format(time.RFC3339Nano)
+		}
 	case string:
 		v = strings.TrimSpace(v)
 		if parsed, err := time.Parse("2006-01-02", v); err == nil {
 			date = parsed
 		} else if parsed, err := time.Parse(time.RFC3339, v); err == nil {
 			date = parsed
+			timestamp = parsed.Format(time.RFC3339Nano)
 		} else {
-			return "", fmt.Errorf("frontmatter %q must be an ISO date or RFC3339 timestamp", key)
+			return "", "", fmt.Errorf("frontmatter %q must be an ISO date or RFC3339 timestamp", key)
 		}
 	default:
-		return "", fmt.Errorf("frontmatter %q must be an ISO date or RFC3339 timestamp", key)
+		return "", "", fmt.Errorf("frontmatter %q must be an ISO date or RFC3339 timestamp", key)
 	}
-	return date.Format("2006-01-02"), nil
+	return date.Format("2006-01-02"), timestamp, nil
 }
 
 func boolMetadata(meta map[string]any, key string) (bool, error) {
@@ -678,13 +702,13 @@ func assignBlockAnchors(parsed *parsedNote, markers []blockMarker) {
 	for _, marker := range markers {
 		key := normalizeKey(marker.id)
 		if seen[key] {
-			parsed.diagnostics = append(parsed.diagnostics, Diagnostic{Path: parsed.note.RelativePath, Code: "duplicate-block-id", Message: "a block identifier is duplicated"})
+			parsed.diagnostics = append(parsed.diagnostics, Diagnostic{Path: parsed.note.RelativePath, Code: "duplicate-block-id", Message: "a block identifier is duplicated", Severity: SeverityError})
 			continue
 		}
 		seen[key] = true
 		node := byStart[marker.blockStart]
 		if node == nil || node.Parent() == nil {
-			parsed.diagnostics = append(parsed.diagnostics, Diagnostic{Path: parsed.note.RelativePath, Code: "invalid-block-id", Message: "a block identifier could not be attached to a public block"})
+			parsed.diagnostics = append(parsed.diagnostics, Diagnostic{Path: parsed.note.RelativePath, Code: "invalid-block-id", Message: "a block identifier could not be attached to a public block", Severity: SeverityError})
 			continue
 		}
 		anchor := &BlockAnchor{ID: marker.id}

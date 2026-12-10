@@ -117,7 +117,7 @@ function syncExplorer(): void {
     collapseButton.setAttribute("aria-expanded", String(!collapsed));
     collapseButton.setAttribute("aria-label", collapsed ? "Expand note explorer" : "Collapse note explorer");
     collapseButton.title = collapsed ? "Expand explorer" : "Collapse explorer";
-    collapseButton.textContent = collapsed ? "›" : "‹";
+    collapseButton.textContent = "☰";
   }
   if (mobileLayout.matches && !open && hadFocus) menuButton?.focus();
 }
@@ -128,7 +128,11 @@ function closeExplorer(): void {
   if (hadFocus) menuButton?.focus();
 }
 syncExplorer();
-mobileLayout.addEventListener("change", syncExplorer);
+mobileLayout.addEventListener("change", () => {
+  // Never carry an open drawer across a breakpoint transition.
+  body.classList.remove("drawer-open");
+  syncExplorer();
+});
 menuButton?.addEventListener("click", () => {
   body.classList.toggle("drawer-open", !body.classList.contains("drawer-open"));
   syncExplorer();
@@ -154,6 +158,14 @@ searchDialog?.addEventListener("keydown", event => {
     searchButton?.focus();
   }
 }, { capture: true });
+searchDialog?.addEventListener("click", event => {
+  if (event.target !== searchDialog) return;
+  const bounds = searchDialog.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+    searchDialog.close();
+    searchButton?.focus();
+  }
+});
 let searchLoad: Promise<SearchModule> | undefined;
 async function openSearch(): Promise<void> {
   if (!searchDialog || !searchInput || !searchResults || !searchStatus) return;
@@ -329,7 +341,8 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
   sort.add(nameOption);
   if (tags) sort.add(new Option("Most notes", "count"));
   sortLabel.append(sort);
-  controls.append(filterLabel, sortLabel);
+  controls.append(filterLabel);
+  if (sort.options.length > 1) controls.append(sortLabel);
   let folderFilter: HTMLSelectElement | undefined;
   let tagFilter: HTMLSelectElement | undefined;
   if (!tags) {
@@ -352,6 +365,14 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
   count.className = "archive-count";
   count.setAttribute("role", "status");
   count.setAttribute("aria-live", "polite");
+  const description = archive.querySelector<HTMLElement>(".archive-description");
+  // Keep pagination context on multi-page archives, with one count on a single page.
+  if (description && !archive.querySelector(".pagination")) description.hidden = true;
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "archive-clear";
+  clear.textContent = "Clear filters";
+  controls.append(clear);
   const empty = document.createElement("p");
   empty.className = "empty-state archive-empty";
   empty.hidden = true;
@@ -374,11 +395,19 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
       ? `${matching.length} ${matching.length === 1 ? "tag" : "tags"}`
       : `${matching.length} ${matching.length === 1 ? "note" : "notes"} on this page`;
     empty.hidden = matching.length > 0;
+    clear.hidden = !query && !folderFilter?.value && !tagFilter?.value;
   };
   input.addEventListener("input", update);
   sort.addEventListener("change", update);
   folderFilter?.addEventListener("change", update);
   tagFilter?.addEventListener("change", update);
+  clear.addEventListener("click", () => {
+    input.value = "";
+    if (folderFilter) folderFilter.value = "";
+    if (tagFilter) tagFilter.value = "";
+    update();
+    input.focus();
+  });
   update();
 });
 
@@ -489,18 +518,75 @@ if (activeNote && explorer) {
   window.addEventListener("load", revealActiveNote, { once: true });
 }
 
-const readingMenu = document.querySelector<HTMLDetailsElement>(".reading-menu");
-if (readingMenu) {
-  document.addEventListener("pointerdown", event => {
-    if (readingMenu.open && !readingMenu.contains(event.target as Node)) readingMenu.open = false;
+for (const folder of document.querySelectorAll<HTMLDetailsElement>(".breadcrumb-folder")) {
+  const summary = folder.querySelector<HTMLElement>("summary");
+  let suppressFocusOpen = false;
+  folder.addEventListener("pointerenter", event => {
+    if (event.pointerType !== "touch") folder.open = true;
   });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && readingMenu.open) {
-      readingMenu.open = false;
-      readingMenu.querySelector<HTMLElement>("summary")?.focus();
+  folder.addEventListener("pointerleave", event => {
+    if (event.pointerType !== "touch" && !folder.contains(document.activeElement)) folder.open = false;
+  });
+  folder.addEventListener("focusin", () => {
+    if (!suppressFocusOpen) folder.open = true;
+  });
+  folder.addEventListener("focusout", event => {
+    if (!folder.contains(event.relatedTarget as Node | null) && !folder.matches(":hover")) folder.open = false;
+  });
+  summary?.addEventListener("click", event => {
+    if (event.detail > 0) {
+      event.preventDefault();
+      folder.open = true;
+    }
+  });
+  folder.addEventListener("keydown", event => {
+    if (event.key === "Escape" && folder.open) {
+      folder.open = false;
+      suppressFocusOpen = true;
+      summary?.focus();
+      suppressFocusOpen = false;
     }
   });
 }
+document.addEventListener("pointerdown", event => {
+  for (const folder of document.querySelectorAll<HTMLDetailsElement>(".breadcrumb-folder[open]")) {
+    if (!folder.contains(event.target as Node)) folder.open = false;
+  }
+});
+
+const readingMenuButton = document.querySelector<HTMLButtonElement>(".reading-menu-trigger");
+const readingTools = document.querySelector<HTMLElement>("#reading-tools");
+function positionReadingTools(): void {
+  if (!readingTools?.matches(":popover-open") || !readingMenuButton) return;
+  const anchor = readingMenuButton.getBoundingClientRect();
+  const panel = readingTools.getBoundingClientRect();
+  const edge = 12;
+  const left = Math.max(edge, Math.min(anchor.right - panel.width, window.innerWidth - panel.width - edge));
+  let top = anchor.bottom + 8;
+  if (top + panel.height > window.innerHeight - edge) top = Math.max(edge, anchor.top - panel.height - 8);
+  readingTools.style.left = `${left}px`;
+  readingTools.style.top = `${top}px`;
+}
+readingMenuButton?.addEventListener("click", () => {
+  if (!readingTools) return;
+  if (readingTools.matches(":popover-open")) readingTools.hidePopover();
+  else {
+    readingTools.showPopover();
+    positionReadingTools();
+  }
+});
+readingTools?.addEventListener("toggle", event => {
+  const open = (event as ToggleEvent).newState === "open";
+  readingMenuButton?.setAttribute("aria-expanded", String(open));
+});
+readingTools?.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    readingTools.hidePopover();
+    readingMenuButton?.focus();
+  }
+});
+window.addEventListener("resize", positionReadingTools);
+window.addEventListener("scroll", positionReadingTools, true);
 
 // Right-align table columns whose body cells are overwhelmingly numeric.
 for (const table of document.querySelectorAll<HTMLTableElement>(".prose table")) {

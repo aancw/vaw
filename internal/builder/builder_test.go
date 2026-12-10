@@ -2,6 +2,7 @@ package builder
 
 import (
 	"github.com/aancw/vaw/internal/config"
+	"github.com/aancw/vaw/internal/content"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,6 +35,7 @@ func note(t *testing.T, c config.Config, name, text string) {
 }
 func TestUnpublishRemovesStaleAndFailurePreservesOutput(t *testing.T) {
 	c, _ := setup(t)
+	c.Publishing.Strict = true
 	note(t, c, "index.md", "---\npublish: true\n---\n# Welcome\n")
 	note(t, c, "Other.md", "---\npublish: true\n---\nPUBLIC-THEN-PRIVATE-SENTINEL\n")
 	if _, e := Build(c); e != nil {
@@ -72,6 +74,23 @@ func TestUnpublishRemovesStaleAndFailurePreservesOutput(t *testing.T) {
 	after, e := os.ReadFile(filepath.Join(c.Output.Directory, "index.html"))
 	if e != nil || string(before) != string(after) {
 		t.Fatalf("previous output changed: %v", e)
+	}
+}
+
+func TestStrictBuildContinuesWithUnresolvedImageWarning(t *testing.T) {
+	c, _ := setup(t)
+	c.Publishing.Mode = "implicit"
+	c.Publishing.Strict = true
+	note(t, c, "index.md", "# Notes\n\n![Missing image](missing.png)\n")
+	result, err := Build(c)
+	if err != nil {
+		t.Fatalf("strict build failed on an image warning: %v", err)
+	}
+	if result == nil || len(result.Site.Diagnostics) != 1 || result.Site.Diagnostics[0].Severity != content.SeverityWarning {
+		t.Fatalf("expected one image warning, got %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(c.Output.Directory, "index.html")); err != nil {
+		t.Fatalf("build output missing: %v", err)
 	}
 }
 func TestOutputSafety(t *testing.T) {

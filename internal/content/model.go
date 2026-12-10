@@ -14,6 +14,17 @@ type Heading struct {
 	Level    int
 	Text, ID string
 }
+
+// MatchesTitleHeading also recognizes filename titles such as getting-started
+// when the author writes a spaced heading, without changing the source title.
+func MatchesTitleHeading(title, heading string) bool {
+	normalize := func(value string) string {
+		value = strings.NewReplacer("-", " ", "_", " ").Replace(value)
+		return strings.ToLower(strings.Join(strings.Fields(value), " "))
+	}
+	return normalize(title) != "" && normalize(title) == normalize(heading)
+}
+
 type Link struct {
 	Target, Label, URL string
 	Context, Heading   string
@@ -24,6 +35,7 @@ type Link struct {
 type Note struct {
 	RelativePath, Slug, URL, Title, Description string
 	Created, Updated                            string
+	CreatedAt, UpdatedAt                        string
 	Aliases, Tags                               []string
 	Headings                                    []Heading
 	Links, Backlinks                            []Link
@@ -63,7 +75,26 @@ func (asset Asset) Open(root *os.Root) (*os.File, error) {
 	return file, nil
 }
 
-type Diagnostic struct{ Path, Code, Message string }
+const (
+	SeverityError   = "error"
+	SeverityWarning = "warning"
+)
+
+type Diagnostic struct {
+	Path, Code, Message string
+	Severity            string
+	Line                int `json:",omitempty"`
+}
+
+func (d Diagnostic) SeverityLevel() string {
+	if d.Severity == SeverityWarning {
+		return SeverityWarning
+	}
+	return SeverityError
+}
+
+func (d Diagnostic) IsError() bool { return d.SeverityLevel() == SeverityError }
+
 type Site struct {
 	Notes                []*Note
 	Assets               []Asset

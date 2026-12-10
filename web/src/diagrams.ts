@@ -47,7 +47,7 @@ export async function init(root: ParentNode, mermaidEnabled: boolean, mathEnable
       secure: ["securityLevel", "startOnLoad", "secure", "maxTextSize", "maxEdges"],
       maxTextSize: MAX_DIAGRAM_BYTES,
       maxEdges: 200,
-      flowchart: { htmlLabels: false },
+      htmlLabels: false,
       theme: "default",
     });
     initialized = true;
@@ -66,7 +66,7 @@ export async function init(root: ParentNode, mermaidEnabled: boolean, mathEnable
       if (!fragment) throw new Error("diagram sanitizer rejected the SVG");
       const container = document.createElement("figure"); container.className = "diagram-output";
       container.append(fragment);
-      node.replaceWith(container);
+      (node.closest(".code-wrap") ?? node).replaceWith(container);
     } catch {
       node.classList.add("diagram-error"); node.setAttribute("role", "note");
       const message = document.createElement("span"); message.textContent = "Diagram could not be rendered. Source follows.";

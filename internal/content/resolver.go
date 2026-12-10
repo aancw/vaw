@@ -1,6 +1,7 @@
 package content
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"path"
@@ -203,7 +204,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 			note, targetURL, ok := resolveNoteReference(registry, current, n.Target)
 			if note != nil && !ok {
 				n.Display = "Unavailable note"
-				site.Diagnostics = append(site.Diagnostics, Diagnostic{Path: current.note.RelativePath, Code: "broken-heading", Message: "a note heading or block reference is unavailable"})
+				site.Diagnostics = append(site.Diagnostics, diagnostic(current, n, "broken-heading", "a note heading or block reference is unavailable", SeverityError))
 				return ast.WalkContinue, nil
 			}
 			if ok {
@@ -224,12 +225,12 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 						n.EmbedFallback = true
 						n.TransclusionNodes = nil
 						n.TransclusionTarget = nil
-						addDiagnostic(site, current, "inline-transclusion", "note embeds with surrounding inline text are rendered as links; place the embed on its own line to expand it")
+						addDiagnostic(site, current, n, "inline-transclusion", "note embeds with surrounding inline text are rendered as links; place the embed on its own line to expand it")
 					} else if !enableTransclusion {
 						n.EmbedFallback = true
 						n.TransclusionNodes = nil
 						n.TransclusionTarget = nil
-						addDiagnostic(site, current, "transclusion-disabled", "note transclusion is disabled by configuration")
+						addDiagnostic(site, current, n, "transclusion-disabled", "note transclusion is disabled by configuration")
 					}
 				}
 				kind := "link"
@@ -253,7 +254,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				}
 				n.UnavailableKind = "asset"
 				n.Display = "Unavailable attachment"
-				site.Diagnostics = append(site.Diagnostics, Diagnostic{Path: current.note.RelativePath, Code: "unresolved-reference", Message: "an embedded attachment is unavailable or not publishable"})
+				site.Diagnostics = append(site.Diagnostics, diagnostic(current, n, "unresolved-reference", "an embedded attachment is unavailable or not publishable", SeverityWarning))
 			} else {
 				if asset, assetURL, ok := resolveAsset(root, current, n.Target, assetFiles, exclude); ok {
 					n.Resolved = true
@@ -266,7 +267,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 					current.assets[asset.OutputPath] = asset
 				} else {
 					n.Display = "Unavailable note"
-					site.Diagnostics = append(site.Diagnostics, Diagnostic{Path: current.note.RelativePath, Code: "unresolved-reference", Message: "a note reference is missing, ambiguous, or not published"})
+					site.Diagnostics = append(site.Diagnostics, diagnostic(current, n, "unresolved-reference", "a note reference is missing, ambiguous, or not published", SeverityError))
 				}
 			}
 			return ast.WalkSkipChildren, nil
@@ -277,7 +278,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 			}
 			if strings.HasPrefix(destination, "//") {
 				n.Destination = nil
-				addDiagnostic(site, current, "unsafe-link", "an unsafe link destination was removed")
+				addDiagnostic(site, current, n, "unsafe-link", "an unsafe link destination was removed")
 				return ast.WalkContinue, nil
 			}
 			if strings.HasPrefix(destination, "#") {
@@ -287,14 +288,14 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 					n.SetAttributeString("data-note-url", []byte(withBasePath(basePath, current.note.URL)))
 				} else {
 					n.Destination = nil
-					addDiagnostic(site, current, "broken-heading", "a local heading reference is unavailable")
+					addDiagnostic(site, current, n, "broken-heading", "a local heading reference is unavailable")
 				}
 				return ast.WalkContinue, nil
 			}
 			note, targetURL, ok := resolveNoteReference(registry, current, destination)
 			if note != nil && !ok {
 				replaceWithUnavailable(node, "Unavailable note")
-				addDiagnostic(site, current, "broken-heading", "a note heading or block reference is unavailable")
+				addDiagnostic(site, current, n, "broken-heading", "a note heading or block reference is unavailable")
 				return ast.WalkSkipChildren, nil
 			}
 			if ok {
@@ -310,7 +311,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				return ast.WalkContinue, nil
 			}
 			replaceWithUnavailable(node, "Unavailable note")
-			addDiagnostic(site, current, "unresolved-reference", "a link target is missing, ambiguous, or not published")
+			addDiagnostic(site, current, n, "unresolved-reference", "a link target is missing, ambiguous, or not published")
 			return ast.WalkSkipChildren, nil
 		case *ast.Image:
 			destination := string(n.Destination)
@@ -323,7 +324,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				return ast.WalkSkipChildren, nil
 			}
 			replaceWithUnavailable(node, "Unavailable attachment")
-			addDiagnostic(site, current, "unresolved-reference", "an image is unavailable or not publishable")
+			site.Diagnostics = append(site.Diagnostics, diagnostic(current, n, "unresolved-reference", "an image is unavailable or not publishable", SeverityWarning))
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
@@ -399,8 +400,16 @@ func tagURL(value string) string {
 	return "/tags/" + strings.Join(parts, "/") + "/"
 }
 
-func addDiagnostic(site *Site, current *parsedNote, code, message string) {
-	site.Diagnostics = append(site.Diagnostics, Diagnostic{Path: current.note.RelativePath, Code: code, Message: message})
+func diagnostic(current *parsedNote, node ast.Node, code, message, severity string) Diagnostic {
+	line := 0
+	if node != nil && node.Pos() >= 0 && node.Pos() <= len(current.source) {
+		line = current.lineOffset + bytes.Count(current.source[:node.Pos()], []byte("\n")) + 1
+	}
+	return Diagnostic{Path: current.note.RelativePath, Code: code, Message: message, Severity: severity, Line: line}
+}
+
+func addDiagnostic(site *Site, current *parsedNote, node ast.Node, code, message string) {
+	site.Diagnostics = append(site.Diagnostics, diagnostic(current, node, code, message, SeverityError))
 }
 
 func replaceWithUnavailable(node ast.Node, value string) {

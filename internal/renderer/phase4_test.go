@@ -91,23 +91,42 @@ func TestRenderPublicIndicesAndPaginatedNavigation(t *testing.T) {
 	}
 }
 
-func TestSparseExplorerIsBoundedAndKeepsCurrentFolderContext(t *testing.T) {
-	notes := make([]*content.Note, 0, 220)
-	for i := 0; i < 220; i++ {
+func TestExplorerIncludesAllNotesAndKeepsCurrentFolderContext(t *testing.T) {
+	notes := make([]*content.Note, 0, 800)
+	for i := 0; i < 800; i++ {
 		notes = append(notes, &content.Note{RelativePath: "Research/Note-" + itoa(i) + ".md", URL: "/research/" + itoa(i) + "/", Title: "Note " + itoa(i)})
 	}
 	sortNotes(notes, "name")
 	navigation := newNavigationIndex("/", notes)
-	current := notes[160]
+	current := notes[760]
 	root := navigation.tree(current)
-	if countTreeNotes(root) > navigationLimit {
-		t.Fatalf("navigation tree has %d notes, limit is %d", countTreeNotes(root), navigationLimit)
+	if countTreeNotes(root) != len(notes) {
+		t.Fatalf("navigation tree has %d notes, want %d", countTreeNotes(root), len(notes))
 	}
 	if !containsActive(root) {
-		t.Fatal("current note was omitted from the bounded explorer")
+		t.Fatal("current note was omitted from the explorer")
 	}
 	if len(root.Folders) != 1 || !root.Folders[0].Open {
 		t.Fatal("current folder context is not expanded in the explorer")
+	}
+}
+
+func TestExplorerShowsAllDirectoriesAndNotes(t *testing.T) {
+	notes := make([]*content.Note, 0, 600)
+	for i := 0; i < 600; i++ {
+		path := "Folder-" + itoa(i) + "/Note.md"
+		notes = append(notes, &content.Note{RelativePath: path, URL: "/" + strings.ToLower(path[:len(path)-3]) + "/", Title: "Note"})
+	}
+	sortNotes(notes, "name")
+	root := newNavigationIndex("/", notes).tree(nil)
+	if len(root.Folders) != len(notes) {
+		t.Fatalf("explorer shows %d directories, want %d", len(root.Folders), len(notes))
+	}
+	if root.Count != len(notes) {
+		t.Fatalf("explorer shows %d notes, want %d", root.Count, len(notes))
+	}
+	if countTreeNotes(root) != len(notes) {
+		t.Fatalf("explorer contains %d note links, want %d", countTreeNotes(root), len(notes))
 	}
 }
 

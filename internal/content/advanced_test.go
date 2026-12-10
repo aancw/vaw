@@ -27,7 +27,7 @@ func TestAdvancedMarkdownMetadataAndCallouts(t *testing.T) {
 	if note == nil {
 		t.Fatal("note missing")
 	}
-	if note.Slug != "custom/advanced" || note.URL != "/custom/advanced/" || note.Created != "2026-01-02" || note.Updated != "2026-01-03" || !note.NoIndex {
+	if note.Slug != "custom/advanced" || note.URL != "/custom/advanced/" || note.Created != "2026-01-02" || note.Updated != "2026-01-03" || note.UpdatedAt != "2026-01-03T04:05:06Z" || !note.NoIndex {
 		t.Fatalf("metadata not extracted correctly: %+v", note)
 	}
 	if !containsAll(note.Tags, "Research/Notes", "Inline/Tag") {
@@ -54,6 +54,24 @@ func TestAdvancedMarkdownMetadataAndCallouts(t *testing.T) {
 	}
 	if !strings.Contains(note.Text, "x^2 + 1") || !strings.Contains(note.Text, "Nested body") {
 		t.Fatalf("search text omitted math or nested callout content: %q", note.Text)
+	}
+}
+
+func TestUnresolvedAttachmentDiagnosticIncludesSourceLine(t *testing.T) {
+	root := t.TempDir()
+	writeVaultFile(t, root, "index.md", "---\npublish: true\n---\n# Home\n\n![[missing.png]]\n\n![missing](missing-too.png)\n")
+	site, err := Load(Options{Vault: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(site.Diagnostics) != 2 {
+		t.Fatalf("expected two unresolved image diagnostics, got %+v", site.Diagnostics)
+	}
+	for i, expectedLine := range []int{6, 8} {
+		diagnostic := site.Diagnostics[i]
+		if diagnostic.Path != "index.md" || diagnostic.Line != expectedLine || diagnostic.SeverityLevel() != SeverityWarning {
+			t.Fatalf("diagnostic location or severity is wrong: %+v", diagnostic)
+		}
 	}
 }
 
@@ -97,7 +115,7 @@ Leaf public detail. ^detail
 	if index == nil {
 		t.Fatal("index note missing")
 	}
-	for _, want := range []string{"transclusion", "Section start", "Nested section body", "Leaf public detail", `id="embed-1-section"`, `id="embed-3-section"`, `href="#embed-1-subsection"`, `href="#embed-3-subsection"`} {
+	for _, want := range []string{`<details class="transclusion" open=""`, `<summary class="transclusion-source">`, "Section start", "Nested section body", "Leaf public detail", `id="embed-1-section"`, `id="embed-3-section"`, `href="#embed-1-subsection"`, `href="#embed-3-subsection"`} {
 		if !strings.Contains(index.HTML, want) {
 			t.Errorf("transclusion omitted %q: %s; target links=%+v text=%q", want, index.HTML, findNote(site, "Target.md").Links, index.Text)
 		}

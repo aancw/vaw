@@ -18,7 +18,7 @@ output:
 publishing:
   mode: explicit # explicit or implicit
   frontmatter_key: publish
-  strict: true
+  strict: false
 
 theme:
   name: default # The only built-in theme. Use directory for trusted overrides.
@@ -43,6 +43,10 @@ assets:
   external_downloads: false
 
 navigation:
+  # Optional reading order and sidebar groups. Only published notes appear.
+  # groups:
+  #   - title: Start here
+  #     notes: [index.md, getting-started.md, publishing.md]
   explorer: true
   breadcrumbs: true
   tags: true

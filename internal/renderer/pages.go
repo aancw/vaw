@@ -16,11 +16,8 @@ import (
 )
 
 const (
-	navigationLimit       = 80
-	navigationGlobalLimit = 48
-	navigationFolderLimit = navigationLimit - navigationGlobalLimit
-	browsePageSize        = 100
-	backlinkLimit         = 50
+	browsePageSize = 100
+	backlinkLimit  = 50
 )
 
 type generatedRoute struct {
@@ -30,67 +27,80 @@ type generatedRoute struct {
 
 type navigationIndex struct {
 	basePath string
-	global   []navNote
-	folders  map[string][]navNote
+	notes    []navNote
+	groups   []config.NavigationGroup
 }
 
-func newNavigationIndex(basePath string, notes []*content.Note) *navigationIndex {
-	index := &navigationIndex{basePath: basePath, folders: make(map[string][]navNote)}
+func newNavigationIndex(basePath string, notes []*content.Note, groups ...config.NavigationGroup) *navigationIndex {
+	index := &navigationIndex{basePath: basePath, groups: groups}
 	for _, note := range notes {
 		item := navNote{Title: displayTitle(note), URL: publicURL(basePath, note.URL), Path: filepath.ToSlash(note.RelativePath)}
-		if len(index.global) < navigationGlobalLimit {
-			index.global = append(index.global, item)
-		}
-		folder := filepath.ToSlash(filepath.Dir(note.RelativePath))
-		if folder == "." {
-			folder = ""
-		}
-		index.folders[folder] = append(index.folders[folder], item)
-	}
-	for _, siblings := range index.folders {
-		sort.Slice(siblings, func(i, j int) bool { return strings.ToLower(siblings[i].Path) < strings.ToLower(siblings[j].Path) })
+		index.notes = append(index.notes, item)
 	}
 	return index
 }
 
 func (index *navigationIndex) tree(current *content.Note) *navFolder {
 	root := newFolder("")
-	selected := make(map[string]navNote, navigationLimit)
-	for _, item := range index.global {
-		selected[item.Path] = item
+	items := append([]navNote(nil), index.notes...)
+	byPath := make(map[string]navNote, len(items))
+	for _, item := range items {
+		byPath[normalizePath(item.Path)] = item
 	}
-	if current != nil && current.RelativePath != "" {
-		folder := filepath.ToSlash(filepath.Dir(current.RelativePath))
-		if folder == "." {
-			folder = ""
+	grouped := map[string]bool{}
+	for i, group := range index.groups {
+		folder := newFolder(group.Title, fmt.Sprintf("navigation-group-%d", i))
+		folder.Open = true
+		for _, path := range group.Notes {
+			key := normalizePath(path)
+			if item, ok := byPath[key]; ok && !grouped[key] {
+				folder.Notes = append(folder.Notes, item)
+				folder.Count++
+				grouped[key] = true
+			}
 		}
-		siblings := index.folders[folder]
-		at := sort.Search(len(siblings), func(i int) bool { return siblings[i].Path >= filepath.ToSlash(current.RelativePath) })
-		start := max(0, at-navigationFolderLimit/2)
-		end := min(len(siblings), start+navigationFolderLimit)
-		if end-start < navigationFolderLimit {
-			start = max(0, end-navigationFolderLimit)
+		if folder.Count > 0 {
+			root.Groups = append(root.Groups, folder)
 		}
-		for _, item := range siblings[start:end] {
-			selected[item.Path] = item
-		}
-		if _, exists := selected[filepath.ToSlash(current.RelativePath)]; !exists {
-			selected[filepath.ToSlash(current.RelativePath)] = navNote{Title: displayTitle(current), URL: publicURL(index.basePath, current.URL), Path: filepath.ToSlash(current.RelativePath)}
-		}
-	}
-	items := make([]navNote, 0, len(selected))
-	for _, item := range selected {
-		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool { return strings.ToLower(items[i].Path) < strings.ToLower(items[j].Path) })
 	for _, item := range items {
+		if grouped[normalizePath(item.Path)] {
+			continue
+		}
 		insertNote(root, item.Path, item)
 	}
 	_ = sortFolder(root)
+	for _, group := range root.Groups {
+		root.Count += group.Count
+	}
 	if current != nil {
 		setActive(root, publicURL(index.basePath, current.URL))
 	}
 	return root
+}
+
+func orderNavigation(notes []*content.Note, groups []config.NavigationGroup) []*content.Note {
+	byPath := make(map[string]*content.Note, len(notes))
+	for _, note := range notes {
+		byPath[normalizePath(note.RelativePath)] = note
+	}
+	ordered := make([]*content.Note, 0, len(notes))
+	seen := map[*content.Note]bool{}
+	for _, group := range groups {
+		for _, path := range group.Notes {
+			if note := byPath[normalizePath(path)]; note != nil && !seen[note] {
+				ordered = append(ordered, note)
+				seen[note] = true
+			}
+		}
+	}
+	for _, note := range notes {
+		if !seen[note] {
+			ordered = append(ordered, note)
+		}
+	}
+	return ordered
 }
 
 func sortNotes(notes []*content.Note, sortBy string) {
@@ -305,12 +315,31 @@ func archiveItem(cfg config.Config, note *content.Note, withTagLabels bool) navN
 		Title: displayTitle(note), URL: publicURL(cfg.BasePath(), note.URL),
 		Description: note.Description, Folder: folder, TagNames: strings.Join(note.Tags, "|"),
 	}
+	if item.Description == "" {
+		item.Description = noteExcerpt(note, 180)
+	}
 	if withTagLabels {
 		for _, tag := range note.Tags {
 			item.TagLabels = append(item.TagLabels, tagLabel{Name: tag, URL: publicURL(cfg.BasePath(), contentTagURL(tag))})
 		}
 	}
 	return item
+}
+
+func noteExcerpt(note *content.Note, limit int) string {
+	text := strings.Join(strings.Fields(note.Text), " ")
+	// Search text includes headings; avoid repeating the title in every preview.
+	if len(note.Headings) > 0 {
+		heading := note.Headings[0].Text
+		if len(text) >= len(heading) && strings.EqualFold(text[:len(heading)], heading) && (len(text) == len(heading) || text[len(heading)] == ' ') {
+			text = strings.TrimSpace(text[len(heading):])
+		}
+	}
+	runes := []rune(text)
+	if len(runes) > limit {
+		text = strings.TrimSpace(string(runes[:limit])) + "…"
+	}
+	return text
 }
 
 func writeBrowsePages(output string, cfg config.Config, pageTmpl *template.Template, themeAssets map[string]string, notes []*content.Note, searchURL, graphURL string, nav *navigationIndex) error {

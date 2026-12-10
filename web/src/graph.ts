@@ -159,7 +159,9 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     const minY = Math.min(...nodes.map(node => node.y - 16));
     const maxY = Math.max(...nodes.map(node => node.y + 16));
     const boundsWidth = Math.max(1, maxX - minX), boundsHeight = Math.max(1, maxY - minY);
-    const labelWidth = Math.min(36, Math.max(...nodes.map(node => node.label.length))) * 6.2;
+    // Compact canvases reveal labels on selection; reserving a full title here
+    // otherwise shrinks a mobile graph to a tiny cluster.
+    const labelWidth = width < 520 ? 24 : Math.min(36, Math.max(...nodes.map(node => node.label.length))) * 6.2;
     scale = Math.max(.25, Math.min(1.9, (width - 56 - labelWidth) / boundsWidth, (height - 56) / boundsHeight));
     panX = (width - boundsWidth * scale - labelWidth) / 2 - minX * scale;
     panY = (height - boundsHeight * scale) / 2 - minY * scale;
@@ -172,17 +174,17 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   // graph is narrow, so labels sit under the node and are clamped into the panel.
   function placeLabels(placements: { label: Text; node: PositionedNode; radius: number }[]): void {
     const boxes: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-    placements.sort((a, b) => (a.node.y * viewScale + viewY) - (b.node.y * viewScale + viewY) || a.node.x - b.node.x);
+    placements.sort((a, b) => Number(b.node.id === selected || b.node.id === hovered) - Number(a.node.id === selected || a.node.id === hovered) || a.node.y - b.node.y);
     for (const { label, node, radius } of placements) {
       const nx = node.x * viewScale + viewX, ny = node.y * viewScale + viewY;
       const w = Math.ceil(label.width), h = Math.ceil(label.height) || 12;
-      label.anchor.set(fitLocalGraph ? .5 : 0, fitLocalGraph ? 0 : .5);
+      label.anchor.set(fitLocalGraph ? .5 : 0, .5);
       const offset = radius * viewScale + (fitLocalGraph ? 3 : 4);
       let x = fitLocalGraph ? nx : nx + offset;
       let y = fitLocalGraph ? ny + offset + h / 2 : ny;
       let placed = false;
       for (let attempt = 0; attempt < 4; attempt++) {
-        if (fitLocalGraph) x = Math.min(Math.max(x, w / 2 + 2), width - w / 2 - 2);
+        x = fitLocalGraph ? Math.min(Math.max(x, w / 2 + 2), width - w / 2 - 2) : Math.max(2, Math.min(x, width - w - 2));
         const left = x - (fitLocalGraph ? w / 2 : 0), top = y - h / 2;
         if (top < 2 || top + h > height - 2) { y += h + 2; continue; }
         const box = { left, right: left + w, top, bottom: top + h };
@@ -224,7 +226,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       const active = (selected < 0 && hovered < 0) || node.id === selected || node.id === hovered || adjacent.has(node.id);
       const radius = Math.max(3.5 / Math.max(viewScale, .25), Math.min(11, 3.4 + Math.sqrt(node.degree) * .9)) + (node.id === hovered ? 2 : 0);
       nodeLayer.circle(node.x, node.y, radius).fill({ color: node.id === selected || node.id === hovered ? graphAccent : graphMuted, alpha: active ? 1 : .25 });
-      if (fitLocalGraph ? node.id === hovered : node.id === selected || node.id === hovered || node.degree >= 4 || data.nodes.length < 90 || search?.value || tag?.value || folder?.value) neededLabels.add(node.id);
+      if (node.id === selected || node.id === hovered || !fitLocalGraph && (node.degree >= 4 || width >= 520 && data.nodes.length < 90 || search?.value || tag?.value || folder?.value)) neededLabels.add(node.id);
     }
     const placements: { label: Text; node: PositionedNode; radius: number }[] = [];
     for (const child of [...labelLayer.children]) {
@@ -272,7 +274,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   fillSelect(folder, [...new Set(data.nodes.map(node => node.folder).filter(Boolean))].sort((a,b) => a.localeCompare(b)), "Filter graph by folder");
   search?.addEventListener("input", () => { simulation?.alpha(.25).restart(); draw(); }); tag?.addEventListener("change", () => { simulation?.alpha(.25).restart(); draw(); }); folder?.addEventListener("change", () => { simulation?.alpha(.25).restart(); draw(); });
   controls.querySelector<HTMLButtonElement>("[data-graph-zoom='in']")?.addEventListener("click", () => { autoFit = false; scale = Math.min(3, scale * 1.2); draw(); });
-  controls.querySelector<HTMLButtonElement>("[data-graph-zoom='out']")?.addEventListener("click", () => { autoFit = false; scale = Math.max(.45, scale / 1.2); draw(); });
+  controls.querySelector<HTMLButtonElement>("[data-graph-zoom='out']")?.addEventListener("click", () => { autoFit = false; scale /= 1.2; draw(); });
   controls.querySelector<HTMLButtonElement>("[data-graph-reset]")?.addEventListener("click", () => { autoFit = true; simulation?.alpha(.8).restart(); fitToView(); select(undefined); });
   graphCanvas.addEventListener("pointerdown", event => {
     autoFit = false;
@@ -313,13 +315,13 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   graphCanvas.addEventListener("wheel", event => {
     event.preventDefault(); autoFit = false; const bounds = graphCanvas.getBoundingClientRect();
     const px = event.clientX - bounds.left, py = event.clientY - bounds.top;
-    const next = Math.max(.45, Math.min(3, scale * (event.deltaY < 0 ? 1.12 : .89)));
+    const next = Math.min(3, scale * (event.deltaY < 0 ? 1.12 : .89));
     panX = px - (px - panX) * next / scale; panY = py - (py - panY) * next / scale; scale = next; draw();
   }, { passive: false });
   new ResizeObserver(resize).observe(graphCanvas.parentElement ?? graphCanvas);
   resize();
   const currentURL = root.dataset.currentUrl || document.body.dataset.currentUrl;
-  if (currentURL) select(nodes.find(node => node.url === currentURL));
+  if (currentURL) select(nodes.find(node => node.url === publicURL(currentURL, basePath)));
   if (data.nodes.length === 0) graphStatus.textContent = "No published notes are available in this graph.";
   else if (data.truncated) graphStatus.textContent += " · showing the configured node limit";
   graphCanvas.addEventListener("keydown", event => {

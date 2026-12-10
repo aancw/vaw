@@ -60,8 +60,16 @@ func Build(c config.Config) (*Result, error) {
 		return nil, err
 	}
 	result := &Result{Site: site, Output: out}
-	if c.Publishing.Strict && len(site.Diagnostics) > 0 {
-		return result, fmt.Errorf("strict build rejected %d diagnostic(s); run vaw check for details", len(site.Diagnostics))
+	if c.Publishing.Strict {
+		errors := 0
+		for _, diagnostic := range site.Diagnostics {
+			if diagnostic.IsError() {
+				errors++
+			}
+		}
+		if errors > 0 {
+			return result, fmt.Errorf("strict build rejected %d error(s); run vaw check for details", errors)
+		}
 	}
 	if err = os.MkdirAll(filepath.Dir(out), 0755); err != nil {
 		return nil, err

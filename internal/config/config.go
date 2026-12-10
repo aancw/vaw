@@ -58,11 +58,12 @@ type Config struct {
 		ExternalDownloads bool     `yaml:"external_downloads"`
 	} `yaml:"assets"`
 	Navigation struct {
-		Explorer        bool   `yaml:"explorer"`
-		Breadcrumbs     bool   `yaml:"breadcrumbs"`
-		Tags            bool   `yaml:"tags"`
-		TableOfContents bool   `yaml:"table_of_contents"`
-		SortBy          string `yaml:"sort_by"`
+		Explorer        bool              `yaml:"explorer"`
+		Breadcrumbs     bool              `yaml:"breadcrumbs"`
+		Tags            bool              `yaml:"tags"`
+		TableOfContents bool              `yaml:"table_of_contents"`
+		SortBy          string            `yaml:"sort_by"`
+		Groups          []NavigationGroup `yaml:"groups"`
 	} `yaml:"navigation"`
 	Search struct {
 		Enabled       bool `yaml:"enabled"`
@@ -104,6 +105,13 @@ type Config struct {
 	Preview bool `yaml:"-"`
 }
 
+// NavigationGroup orders eligible notes in the explorer and reading sequence.
+// Notes are vault-relative Markdown paths; unpublished paths are ignored.
+type NavigationGroup struct {
+	Title string   `yaml:"title"`
+	Notes []string `yaml:"notes"`
+}
+
 func Defaults() Config {
 	var c Config
 	c.Site.Title = "My Notes"
@@ -114,7 +122,7 @@ func Defaults() Config {
 	c.Output.Directory = "dist"
 	c.Publishing.Mode = "explicit"
 	c.Publishing.FrontmatterKey = "publish"
-	c.Publishing.Strict = true
+	c.Publishing.Strict = false
 	c.Theme.Appearance = "system"
 	c.Theme.Typography = "editorial"
 	c.Theme.Name = "default"

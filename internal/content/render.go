@@ -373,8 +373,19 @@ func (r *siteRenderer) renderBlockAnchor(w util.BufWriter, _ []byte, node ast.No
 	return ast.WalkSkipChildren, nil
 }
 
-func (r *siteRenderer) renderHeading(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+func (r *siteRenderer) renderHeading(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	heading := node.(*ast.Heading)
+	// The page shell supplies the title. Keep its original fragment available
+	// for incoming links, but do not print the same title twice. Embedded notes
+	// retain their headings, including when embedding the root note recursively.
+	if r.current != nil && node.Parent() == r.current.root && node.PreviousSibling() == nil && heading.Level == 1 &&
+		(r.ctx == nil || len(r.ctx.prefixes) == 0) && MatchesTitleHeading(r.current.note.Title, plainTextChildren(heading, source, false)) {
+		if entering {
+			id, _ := heading.AttributeString("id")
+			_, _ = w.WriteString(`<span class="block-anchor" id="` + html.EscapeString(fmt.Sprint(id)) + `" aria-hidden="true"></span>` + "\n")
+		}
+		return ast.WalkSkipChildren, nil
+	}
 	if entering {
 		idValue, _ := heading.AttributeString("id")
 		id, _ := idValue.(string)
@@ -438,7 +449,7 @@ func (r *siteRenderer) renderTransclusion(w util.BufWriter, link *WikiLink) erro
 		}
 	}()
 	out := &limitedBuffer{limit: r.ctx.maxBytes}
-	if _, err := out.WriteString(`<section class="transclusion" data-source-url="` + html.EscapeString(withBasePath(r.basePath, target.note.URL)) + `"><div class="transclusion-source"><a href="` + html.EscapeString(withBasePath(r.basePath, target.note.URL)) + `">` + html.EscapeString(target.note.Title) + `</a></div>` + "\n"); err != nil {
+	if _, err := out.WriteString(`<details class="transclusion" open="" data-source-url="` + html.EscapeString(withBasePath(r.basePath, target.note.URL)) + `"><summary class="transclusion-source"><a href="` + html.EscapeString(withBasePath(r.basePath, target.note.URL)) + `">` + html.EscapeString(target.note.Title) + `</a></summary>` + "\n"); err != nil {
 		return r.transclusionFailure(w, "transclusion-size", "rendered note embeds exceeded the configured output limit")
 	}
 	nodes := selection
@@ -453,7 +464,7 @@ func (r *siteRenderer) renderTransclusion(w util.BufWriter, link *WikiLink) erro
 			return fmt.Errorf("render note transclusion: %w", err)
 		}
 	}
-	if _, err := out.WriteString("</section>\n"); err != nil {
+	if _, err := out.WriteString("</details>\n"); err != nil {
 		return r.transclusionFailure(w, "transclusion-size", "rendered note embeds exceeded the configured output limit")
 	}
 	if outermost && r.ctx.renderedBytes > r.ctx.maxBytes-int64(out.Len()) {
@@ -531,7 +542,7 @@ func (r *siteRenderer) renderTransclusionBlock(w util.BufWriter, _ []byte, node 
 
 func (r *siteRenderer) transclusionFailure(w util.BufWriter, code, message string) error {
 	if r.ctx != nil {
-		addDiagnostic(r.ctx.site, r.ctx.root, code, message)
+		addDiagnostic(r.ctx.site, r.ctx.root, nil, code, message)
 	}
 	_, _ = w.WriteString(`<p class="transclusion-unavailable">Embedded content is unavailable.</p>` + "\n")
 	return nil
@@ -583,7 +594,7 @@ func extractExpandedPlainText(root *parsedNote, source []byte, maxDepth int, max
 				return ast.WalkContinue, nil
 			}
 			switch node.(type) {
-			case *ast.Heading, *ast.Paragraph, *ast.Blockquote, *ast.ListItem, *ast.FencedCodeBlock, *ast.CodeBlock, *MathBlock, *Callout, *TransclusionBlock:
+			case *ast.Heading, *ast.Paragraph, *ast.Blockquote, *ast.ListItem, *ast.FencedCodeBlock, *ast.CodeBlock, *MathBlock, *Callout, *TransclusionBlock, *extensionast.TableCell:
 				b.WriteByte(' ')
 			}
 			switch n := node.(type) {
@@ -899,6 +910,10 @@ func plainTextChildren(root ast.Node, source []byte, heading bool) string {
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
+		}
+		switch node.(type) {
+		case *ast.Heading, *ast.Paragraph, *ast.ListItem, *ast.FencedCodeBlock, *ast.CodeBlock, *extensionast.TableCell:
+			b.WriteByte(' ')
 		}
 		switch n := node.(type) {
 		case *ast.Text:

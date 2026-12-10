@@ -17,7 +17,7 @@ func TestRenderStaticPagesWithBasePath(t *testing.T) {
 	cfg.Site.BaseURL = "https://notes.example.test/knowledge-base/"
 	source := &content.Note{
 		RelativePath: "Research/Source.md", URL: "/research/source/", Title: "Source <note>",
-		Description: `A "quoted" description`, Tags: []string{"research"}, Words: 300, Updated: "2026-01-02",
+		Description: `A "quoted" description`, Tags: []string{"research"}, Words: 300, Created: "2026-01-01", CreatedAt: "2026-01-01T09:30:00+07:00", Updated: "2026-01-02", UpdatedAt: "2026-01-02T16:45:00Z",
 		Headings:  []content.Heading{{Level: 2, Text: "Methods", ID: "methods"}},
 		HTML:      `<p>Published body.</p><h2 id="methods">Methods</h2>`,
 		Backlinks: []content.Link{{URL: "/knowledge-base/", Label: "ignored anchor label"}},
@@ -30,7 +30,7 @@ func TestRenderStaticPagesWithBasePath(t *testing.T) {
 
 	checks := map[string][]string{
 		"index.html":                 {"Home body.", `href="/knowledge-base/research/source/"`, "assets/site."},
-		"research/source/index.html": {"Published body.", `href="#methods"`, `href="/knowledge-base/"`, "Home", `data-relative="Updated"`, `class="metadata-tags"`},
+		"research/source/index.html": {"Published body.", `href="#methods"`, `href="/knowledge-base/"`, "Home", `datetime="2026-01-02T16:45:00Z"`, "Last updated", "Jan 2, 2026 at 4:45 PM UTC", `datetime="2026-01-01T09:30:00&#43;07:00"`, "Created", "Jan 1, 2026 at 9:30 AM UTC&#43;07:00", `class="metadata-tags"`},
 		"404.html":                   {"Page not found", `href="/knowledge-base/"`},
 	}
 	for path, needles := range checks {
@@ -63,8 +63,8 @@ func TestRenderStaticPagesWithBasePath(t *testing.T) {
 	if strings.Contains(string(page), `href="/knowledge-base/Research/"`) {
 		t.Fatal("breadcrumb links to a folder route that is not generated")
 	}
-	if !strings.Contains(string(page), `<span>Research</span>`) {
-		t.Fatal("folder breadcrumb should remain readable text without a generated folder page")
+	if !strings.Contains(string(page), `<details class="breadcrumb-folder"><summary>Research</summary>`) || !strings.Contains(string(page), `href="/knowledge-base/research/source/" title="Source &lt;note&gt;" aria-current="page">Source &lt;note&gt;</a>`) {
+		t.Fatal("folder breadcrumb should offer a menu of notes in that folder")
 	}
 	homePage, _ := os.ReadFile(filepath.Join(dir, "index.html"))
 	if strings.Contains(string(homePage), `class="breadcrumbs"`) {
@@ -247,7 +247,7 @@ func TestArticleDisclosuresKeepNavigationAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := output.String()
-	for _, needle := range []string{`class="reading-menu js-only"`, `class="reader-mode-toggle"`, `class="reading-progress"`, `href="#overview"`, `<details class="toc-deeper"><summary>More headings</summary><a class="level-4" href="#detail">Detail &lt;safe&gt;</a>`, `<section class="context-section local-graph"`, `id="graph-dialog"`, `aria-controls="graph-dialog"`, `href="/related/"`} {
+	for _, needle := range []string{`class="icon-button reading-menu-trigger js-only"`, `id="reading-tools" class="reading-tools" popover="auto"`, `class="icon-button wrap-code-toggle"`, `class="icon-button reader-mode-toggle"`, `class="reading-progress"`, `href="#overview"`, `<details class="toc-deeper"><summary>More headings</summary><a class="level-4" href="#detail">Detail &lt;safe&gt;</a>`, `<section class="context-section local-graph"`, `id="graph-dialog"`, `aria-controls="graph-dialog"`, `href="/related/"`} {
 		if !strings.Contains(html, needle) {
 			t.Errorf("article missing %q", needle)
 		}
