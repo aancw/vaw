@@ -147,7 +147,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       .force("y", forceY(height / 2).strength(.008))
       .force("collision", forceCollide<PositionedNode>(node => fitLocalGraph ? 16 : Math.min(17, 6 + Math.sqrt(node.degree))).strength(.9).iterations(3))
       .alpha(1).alphaDecay(matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : .024)
-      .on("tick", () => { if (!fitLocalGraph && autoFit && ++fitTicks % 18 === 0) fitToView(); })
+      .on("tick", () => { if (!fitLocalGraph && autoFit && ++fitTicks % 8 === 0) fitToView(); })
       .on("end", () => { if (!fitLocalGraph && autoFit) fitToView(); draw(); });
     if (!fitLocalGraph && autoFit) fitToView();
     draw();
@@ -162,7 +162,9 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     // Compact canvases reveal labels on selection; reserving a full title here
     // otherwise shrinks a mobile graph to a tiny cluster.
     const labelWidth = width < 520 ? 24 : Math.min(36, Math.max(...nodes.map(node => node.label.length))) * 6.2;
-    scale = Math.max(.25, Math.min(1.9, (width - 56 - labelWidth) / boundsWidth, (height - 56) / boundsHeight));
+    // Do not clamp the lower bound to a fraction of the original scale: large
+    // vaults need the whole graph zoomed out to remain visible.
+    scale = Math.max(.02, Math.min(1.9, (width - 56 - labelWidth) / boundsWidth, (height - 56) / boundsHeight));
     panX = (width - boundsWidth * scale - labelWidth) / 2 - minX * scale;
     panY = (height - boundsHeight * scale) / 2 - minY * scale;
   }
@@ -205,7 +207,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       const minX = Math.min(...nodes.map(node => node.x - 12)), maxX = Math.max(...nodes.map(node => node.x + 20));
       const minY = Math.min(...nodes.map(node => node.y - 12)), maxY = Math.max(...nodes.map(node => node.y + 12));
       const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
-      viewScale *= Math.min(1, Math.max(.18, (width - 24) / bw), (height - 40) / bh);
+      viewScale *= Math.min(1, Math.max(.02, (width - 24) / bw), Math.max(.02, (height - 40) / bh));
       viewX = (width - bw * viewScale) / 2 - minX * viewScale + panX;
       viewY = (height - bh * viewScale - 18) / 2 - minY * viewScale + panY;
     }
@@ -218,7 +220,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       if (!visible.has(edge.from) || !visible.has(edge.to)) continue;
       const a = idToNode.get(edge.from), b = idToNode.get(edge.to); if (!a || !b) continue;
       const highlighted = selected < 0 || edge.from === selected || edge.to === selected || edge.from === hovered || edge.to === hovered;
-      edgeLayer.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: graphMuted, alpha: highlighted ? .42 : .07, width: 1 / scale });
+      edgeLayer.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: graphMuted, alpha: highlighted ? .55 : .14, width: 1.2 / Math.max(viewScale, .02) });
     }
     const neededLabels = new Set<number>();
     for (const node of nodes) {
