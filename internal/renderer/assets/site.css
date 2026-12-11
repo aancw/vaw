@@ -382,7 +382,7 @@ html[data-theme="dark"] .chroma .nc, html[data-theme="dark"] .chroma .nn, html[d
 .graph-canvas:active { cursor: grabbing; }
 .js .graph-canvas { display: block; }
 .graph-status { margin: .5rem 0; color: var(--muted); font-size: .76rem; }
-.graph-stage .graph-status { position: absolute; right: .55rem; bottom: .35rem; padding: .15rem .35rem; background: color-mix(in srgb, var(--surface) 88%, transparent); }
+.graph-stage .graph-status { position: absolute; right: .55rem; top: .45rem; padding: .15rem .35rem; background: color-mix(in srgb, var(--surface) 88%, transparent); }
 .graph-selection { min-height: 1.3em; margin: .5rem 0; color: var(--muted); font-size: .8rem; }
 .graph-selection:empty { display: none; }
 .graph-open-link { display: inline-block; margin: .15rem 0 .6rem; font-size: .78rem; }

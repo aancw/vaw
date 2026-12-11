@@ -63,6 +63,7 @@ graph:
   enabled: true
   global: true
   local: true
+  tags: true # Add #tag nodes linking notes that share a tag.
   local_depth: 1 # Range: 1 through 5.
   max_nodes: 1000 # Range: 1 through 10000.
 

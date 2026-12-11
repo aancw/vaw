@@ -75,6 +75,7 @@ type Config struct {
 		Enabled    bool `yaml:"enabled"`
 		Global     bool `yaml:"global"`
 		Local      bool `yaml:"local"`
+		Tags       bool `yaml:"tags"`
 		LocalDepth int  `yaml:"local_depth"`
 		MaxNodes   int  `yaml:"max_nodes"`
 	} `yaml:"graph"`
@@ -146,6 +147,7 @@ func Defaults() Config {
 	c.Graph.Enabled = true
 	c.Graph.Global = true
 	c.Graph.Local = true
+	c.Graph.Tags = true
 	c.Graph.LocalDepth = 1
 	c.Graph.MaxNodes = 1000
 	c.Features.Backlinks = true

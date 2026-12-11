@@ -2,7 +2,7 @@ import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, f
 import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, Text } from "pixi.js";
 
-type GraphNode = { id: number; label: string; url: string; tags: string[]; folder: string };
+type GraphNode = { id: number; label: string; url: string; tags: string[]; folder: string; kind: "note" | "tag"; tag: string };
 type GraphEdge = { from: number; to: number };
 type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; truncated?: boolean };
 type PositionedNode = GraphNode & { x: number; y: number; vx: number; vy: number; fx?: number | null; fy?: number | null; degree: number; index?: number };
@@ -30,7 +30,8 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     const row = value as Record<string, unknown>;
     const url = typeof row.url === "string" ? publicURL(row.url, basePath) : null;
     if (!Number.isInteger(row.id) || typeof row.label !== "string" || typeof row.folder !== "string" && row.folder !== undefined || !url) throw new Error("invalid graph node");
-    return { id: row.id as number, label: row.label, url, folder: typeof row.folder === "string" ? row.folder : "", tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [] };
+    const kind = row.kind === "tag" ? "tag" : "note";
+    return { id: row.id as number, label: row.label, url, folder: typeof row.folder === "string" ? row.folder : "", tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [], kind, tag: typeof row.tag === "string" ? row.tag : "" };
   });
   const ids = new Set(graphNodes.map(node => node.id));
   if (ids.size !== graphNodes.length) throw new Error("duplicate graph node id");
@@ -98,13 +99,17 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     close.setAttribute("aria-label", "Close note inspector"); close.addEventListener("click", () => select(undefined));
     const header = document.createElement("div"); header.className = "graph-inspector-header"; header.append(heading, close);
     inspector.append(header);
-    if (node.folder) { const folder = document.createElement("p"); folder.className = "graph-inspector-meta"; folder.textContent = node.folder; inspector.append(folder); }
+    if (node.kind === "tag") { const kind = document.createElement("p"); kind.className = "graph-inspector-meta"; kind.textContent = "Tag"; inspector.append(kind); }
+    else if (node.folder) { const folder = document.createElement("p"); folder.className = "graph-inspector-meta"; folder.textContent = node.folder; inspector.append(folder); }
     if (node.tags.length) { const tags = document.createElement("p"); tags.className = "graph-inspector-meta"; tags.textContent = node.tags.map(tag => `#${tag}`).join("  "); inspector.append(tags); }
-    const open = document.createElement("a"); open.className = "graph-inspector-open"; open.href = node.url; open.textContent = "Open note →"; inspector.append(open);
-    for (const [label, ids] of [
-      ["Links to this note", [...new Set(data.edges.filter(edge => edge.to === node.id).map(edge => edge.from))]],
-      ["Links from this note", [...new Set(data.edges.filter(edge => edge.from === node.id).map(edge => edge.to))]],
-    ] as const) {
+    const open = document.createElement("a"); open.className = "graph-inspector-open"; open.href = node.url; open.textContent = node.kind === "tag" ? "Open tag →" : "Open note →"; inspector.append(open);
+    const connections: { label: string; ids: number[] }[] = node.kind === "tag"
+      ? [{ label: "Notes with this tag", ids: [...new Set(data.edges.filter(edge => edge.to === node.id).map(edge => edge.from))] }]
+      : [
+        { label: "Links to this note", ids: [...new Set(data.edges.filter(edge => edge.to === node.id).map(edge => edge.from))] },
+        { label: "Links from this note", ids: [...new Set(data.edges.filter(edge => edge.from === node.id).map(edge => edge.to))] },
+      ];
+    for (const { label, ids } of connections) {
       const section = document.createElement("section");
       const title = document.createElement("h3"); title.textContent = `${label} · ${ids.length}`; section.append(title);
       if (ids.length) {
@@ -154,23 +159,33 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   }
   function fitToView(): void {
     if (!nodes.length || width <= 0 || height <= 0 || fitLocalGraph) return;
-    const minX = Math.min(...nodes.map(node => node.x - 16));
-    const maxX = Math.max(...nodes.map(node => node.x + 16));
-    const minY = Math.min(...nodes.map(node => node.y - 16));
-    const maxY = Math.max(...nodes.map(node => node.y + 16));
+    const scope = hasActiveFilter() ? nodes.filter(isVisible) : nodes;
+    if (!scope.length) return;
+    const minX = Math.min(...scope.map(node => node.x - 16));
+    const maxX = Math.max(...scope.map(node => node.x + 16));
+    const minY = Math.min(...scope.map(node => node.y - 16));
+    const maxY = Math.max(...scope.map(node => node.y + 16));
     const boundsWidth = Math.max(1, maxX - minX), boundsHeight = Math.max(1, maxY - minY);
     // Compact canvases reveal labels on selection; reserving a full title here
     // otherwise shrinks a mobile graph to a tiny cluster.
-    const labelWidth = width < 520 ? 24 : Math.min(36, Math.max(...nodes.map(node => node.label.length))) * 6.2;
+    const labelWidth = width < 520 ? 24 : Math.min(36, Math.max(...scope.map(node => node.label.length))) * 6.2;
     // Do not clamp the lower bound to a fraction of the original scale: large
     // vaults need the whole graph zoomed out to remain visible.
     scale = Math.max(.02, Math.min(1.9, (width - 56 - labelWidth) / boundsWidth, (height - 56) / boundsHeight));
     panX = (width - boundsWidth * scale - labelWidth) / 2 - minX * scale;
     panY = (height - boundsHeight * scale) / 2 - minY * scale;
   }
+  function hasActiveFilter(): boolean {
+    return Boolean(search?.value.trim() || tag?.value || folder?.value);
+  }
+  function matchesTag(node: PositionedNode, value: string): boolean {
+    if (!value) return true;
+    if (node.kind === "tag") return node.tag.toLocaleLowerCase() === value.toLocaleLowerCase();
+    return node.tags.some(nodeTag => nodeTag.toLocaleLowerCase() === value.toLocaleLowerCase());
+  }
   function isVisible(node: PositionedNode): boolean {
     const query = search?.value.trim().toLocaleLowerCase() ?? "";
-    return (!query || node.label.toLocaleLowerCase().includes(query)) && (!tag?.value || node.tags.includes(tag.value)) && (!folder?.value || node.folder === folder.value);
+    return (!query || node.label.toLocaleLowerCase().includes(query)) && matchesTag(node, tag?.value ?? "") && (!folder?.value || node.folder === folder.value);
   }
   // Place labels without overlapping each other or leaving the canvas. The local
   // graph is narrow, so labels sit under the node and are clamped into the panel.
@@ -225,10 +240,17 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     const neededLabels = new Set<number>();
     for (const node of nodes) {
       if (!visible.has(node.id)) continue;
+      const isTag = node.kind === "tag";
       const active = (selected < 0 && hovered < 0) || node.id === selected || node.id === hovered || adjacent.has(node.id);
-      const radius = Math.max(3.5 / Math.max(viewScale, .25), Math.min(11, 3.4 + Math.sqrt(node.degree) * .9)) + (node.id === hovered ? 2 : 0);
-      nodeLayer.circle(node.x, node.y, radius).fill({ color: node.id === selected || node.id === hovered ? graphAccent : graphMuted, alpha: active ? 1 : .25 });
-      if (node.id === selected || node.id === hovered || !fitLocalGraph && (node.degree >= 4 || width >= 520 && data.nodes.length < 90 || search?.value || tag?.value || folder?.value)) neededLabels.add(node.id);
+      const radius = isTag ? Math.max(5 / Math.max(viewScale, .25), 8) : Math.max(3.5 / Math.max(viewScale, .25), Math.min(11, 3.4 + Math.sqrt(node.degree) * .9)) + (node.id === hovered ? 2 : 0);
+      const color = isTag || node.id === selected || node.id === hovered ? graphAccent : graphMuted;
+      nodeLayer.circle(node.x, node.y, radius).fill({ color, alpha: isTag ? (active ? .95 : .3) : (active ? 1 : .25) });
+      // A tag filter is a reading mode: the clustered nodes would flood the
+      // canvas with titles, so names stay hidden until a node is pointed at.
+      const showLabel = node.id === selected || node.id === hovered || !tag?.value && (
+        isTag || !fitLocalGraph && (node.degree >= 4 || width >= 520 && data.nodes.length < 90 || Boolean(search?.value.trim() || folder?.value))
+      );
+      if (showLabel) neededLabels.add(node.id);
     }
     const placements: { label: Text; node: PositionedNode; radius: number }[] = [];
     for (const child of [...labelLayer.children]) {
@@ -251,7 +273,12 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       placements.push({ label, node, radius });
     }
     placeLabels(placements);
-    graphStatus.textContent = `${visible.size} of ${data.nodes.length} notes shown · ${data.edges.filter(edge => visible.has(edge.from) && visible.has(edge.to)).length} links`;
+    const noteNodes = data.nodes.filter(node => node.kind !== "tag");
+    const visibleNotes = noteNodes.filter(node => visible.has(node.id)).length;
+    const visibleTags = visible.size - visibleNotes;
+    const totalTags = data.nodes.length - noteNodes.length;
+    const links = data.edges.filter(edge => visible.has(edge.from) && visible.has(edge.to)).length;
+    graphStatus.textContent = `${visibleNotes}/${noteNodes.length} notes${totalTags ? ` · ${visibleTags}/${totalTags} tags` : ""} · ${links} ${links === 1 ? "link" : "links"}`;
   }
   app.ticker.add(draw);
   function select(node: PositionedNode | undefined): void {
@@ -260,10 +287,11 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     if (selectedInfo) {
       const incoming = data.edges.filter(edge => edge.to === node.id).length;
       const outgoing = data.edges.filter(edge => edge.from === node.id).length;
-      const details = [node.folder, node.tags.length ? `#${node.tags.join(" #")}` : ""].filter(Boolean);
-      selectedInfo.textContent = `${node.label} · ${incoming} incoming · ${outgoing} outgoing${details.length ? ` · ${details.join(" · ")}` : ""}`;
+      const details = node.kind === "tag" ? [] : [node.folder, node.tags.length ? `#${node.tags.join(" #")}` : ""].filter(Boolean);
+      const connection = node.kind === "tag" ? `${incoming} notes` : `${incoming} incoming · ${outgoing} outgoing`;
+      selectedInfo.textContent = `${node.label} · ${connection}${details.length ? ` · ${details.join(" · ")}` : ""}`;
     }
-    if (openButton) { openButton.href = node.url; openButton.hidden = false; }
+    if (openButton) { openButton.href = node.url; openButton.textContent = node.kind === "tag" ? "Open tag" : "Open note"; openButton.hidden = false; }
     renderInspector(node);
     draw();
   }
@@ -274,7 +302,8 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   }
   fillSelect(tag, [...new Set(data.nodes.flatMap(node => node.tags))].sort((a,b) => a.localeCompare(b)), "Filter graph by tag");
   fillSelect(folder, [...new Set(data.nodes.map(node => node.folder).filter(Boolean))].sort((a,b) => a.localeCompare(b)), "Filter graph by folder");
-  search?.addEventListener("input", () => { simulation?.alpha(.25).restart(); draw(); }); tag?.addEventListener("change", () => { simulation?.alpha(.25).restart(); draw(); }); folder?.addEventListener("change", () => { simulation?.alpha(.25).restart(); draw(); });
+  const refitFiltered = () => { autoFit = true; simulation?.alpha(.35).restart(); fitToView(); draw(); };
+  search?.addEventListener("input", refitFiltered); tag?.addEventListener("change", refitFiltered); folder?.addEventListener("change", refitFiltered);
   controls.querySelector<HTMLButtonElement>("[data-graph-zoom='in']")?.addEventListener("click", () => { autoFit = false; scale = Math.min(3, scale * 1.2); draw(); });
   controls.querySelector<HTMLButtonElement>("[data-graph-zoom='out']")?.addEventListener("click", () => { autoFit = false; scale /= 1.2; draw(); });
   controls.querySelector<HTMLButtonElement>("[data-graph-reset]")?.addEventListener("click", () => { autoFit = true; simulation?.alpha(.8).restart(); fitToView(); select(undefined); });

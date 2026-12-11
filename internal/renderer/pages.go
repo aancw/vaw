@@ -470,6 +470,9 @@ func contentTagURL(value string) string { return tagSlugRoute(value) }
 func graphFallbackNodes(graph graphData) []navNote {
 	nodes := make([]navNote, 0, len(graph.Nodes))
 	for _, node := range graph.Nodes {
+		if node.Kind == "tag" {
+			continue
+		}
 		nodes = append(nodes, navNote{Title: node.Label, URL: node.URL, Path: node.Folder})
 	}
 	return nodes

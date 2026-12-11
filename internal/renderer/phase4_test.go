@@ -68,8 +68,19 @@ func TestRenderPublicIndicesAndPaginatedNavigation(t *testing.T) {
 	if err := json.Unmarshal(graphBytes, &graph); err != nil {
 		t.Fatal(err)
 	}
-	if len(graph.Nodes) != len(notes) || len(graph.Edges) == 0 {
-		t.Fatalf("graph did not include public notes and relationships: nodes=%d edges=%d", len(graph.Nodes), len(graph.Edges))
+	if len(graph.Edges) == 0 {
+		t.Fatalf("graph did not include relationships: nodes=%d edges=%d", len(graph.Nodes), len(graph.Edges))
+	}
+	noteNodes, tagNodes := 0, 0
+	for _, node := range graph.Nodes {
+		if node.Kind == "tag" {
+			tagNodes++
+		} else {
+			noteNodes++
+		}
+	}
+	if noteNodes != len(notes) || tagNodes == 0 {
+		t.Fatalf("graph did not include public notes and tag hubs: notes=%d tags=%d edges=%d", noteNodes, tagNodes, len(graph.Edges))
 	}
 
 	for _, path := range []string{"browse/index.html", "browse/page/2/index.html", "tags/index.html", "tags/research/index.html", "research/source/preview.json"} {

@@ -272,7 +272,7 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 	if err != nil {
 		return err
 	}
-	graph := buildRelationshipGraph(basePath, notes)
+	graph := buildRelationshipGraph(basePath, notes, cfg.Graph.Tags)
 	graphURL, localGraphURLs, err := writeGraphData(dir, basePath, cfg, notes, graph)
 	if err != nil {
 		return err

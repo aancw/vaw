@@ -54,6 +54,7 @@ graph:
   enabled: true
   global: true
   local: true
+  tags: true
   local_depth: 1
   max_nodes: 1000
 features:

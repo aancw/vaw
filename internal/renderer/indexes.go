@@ -15,6 +15,7 @@ import (
 
 const searchShardSize = 1000
 const maxLocalGraphNodes = 120
+const maxGlobalGraphTags = 120
 
 type searchDocument struct {
 	Title    string   `json:"title"`
@@ -36,6 +37,8 @@ type graphNode struct {
 	URL    string   `json:"url"`
 	Tags   []string `json:"tags,omitempty"`
 	Folder string   `json:"folder,omitempty"`
+	Kind   string   `json:"kind,omitempty"`
+	Tag    string   `json:"tag,omitempty"`
 }
 type graphEdge struct {
 	From int `json:"from"`
@@ -101,7 +104,7 @@ func writeSearchIndex(output, basePath string, cfg config.Config, notes []*conte
 	return joinURL(basePath, "search/index.json"), nil
 }
 
-func buildRelationshipGraph(basePath string, notes []*content.Note) relationshipGraph {
+func buildRelationshipGraph(basePath string, notes []*content.Note, includeTags bool) relationshipGraph {
 	g := relationshipGraph{nodes: make([]graphNode, len(notes)), byPath: make(map[string]int, len(notes)), byURL: make(map[string]int, len(notes)), adjacency: make([][]int, len(notes)), incident: make([][]int, len(notes))}
 	for i, note := range notes {
 		if note == nil {
@@ -141,6 +144,45 @@ func buildRelationshipGraph(basePath string, notes []*content.Note) relationship
 			g.adjacency[to] = append(g.adjacency[to], from)
 		}
 	}
+	if includeTags {
+		tagIDs := make(map[string]int)
+		for from, note := range notes {
+			if note == nil {
+				continue
+			}
+			seenTag := make(map[int]bool, len(note.Tags))
+			for _, raw := range note.Tags {
+				name := strings.TrimSpace(strings.TrimPrefix(raw, "#"))
+				if name == "" {
+					continue
+				}
+				key := strings.ToLower(name)
+				id, exists := tagIDs[key]
+				if !exists {
+					id = len(g.nodes)
+					g.nodes = append(g.nodes, graphNode{ID: id, Label: "#" + name, URL: publicURL(basePath, tagURL(name)), Kind: "tag", Tag: name})
+					g.adjacency = append(g.adjacency, nil)
+					g.incident = append(g.incident, nil)
+					tagIDs[key] = id
+				}
+				if seenTag[id] {
+					continue
+				}
+				seenTag[id] = true
+				pair := [2]int{from, id}
+				if _, duplicate := seen[pair]; duplicate {
+					continue
+				}
+				seen[pair] = struct{}{}
+				edgeIndex := len(g.edges)
+				g.edges = append(g.edges, graphEdge{From: from, To: id})
+				g.incident[from] = append(g.incident[from], edgeIndex)
+				g.incident[id] = append(g.incident[id], edgeIndex)
+				g.adjacency[from] = append(g.adjacency[from], id)
+				g.adjacency[id] = append(g.adjacency[id], from)
+			}
+		}
+	}
 	for _, neighbors := range g.adjacency {
 		sort.Ints(neighbors)
 	}
@@ -169,9 +211,11 @@ func (g relationshipGraph) publicGraph(maxNodes int) graphData {
 		degree[edge.From]++
 		degree[edge.To]++
 	}
-	selected := make([]int, len(g.nodes))
-	for i := range selected {
-		selected[i] = i
+	selected := make([]int, 0, len(g.nodes))
+	for i := range g.nodes {
+		if g.nodes[i].Kind != "tag" {
+			selected = append(selected, i)
+		}
 	}
 	sort.Slice(selected, func(i, j int) bool {
 		a, b := selected[i], selected[j]
@@ -192,6 +236,34 @@ func (g relationshipGraph) publicGraph(maxNodes int) graphData {
 	for _, id := range selected {
 		keep[id] = true
 	}
+	// Tags connect notes even when they have no explicit links. Every tag on a
+	// selected note gets a hub (capped below) so filtering by any tag keeps its
+	// connection visible; local graphs use the same model.
+	tagCount := make(map[int]int)
+	for _, id := range selected {
+		for _, neighbor := range g.adjacency[id] {
+			if g.nodes[neighbor].Kind == "tag" {
+				tagCount[neighbor]++
+			}
+		}
+	}
+	tagIDs := make([]int, 0, len(tagCount))
+	for id := range tagCount {
+		tagIDs = append(tagIDs, id)
+	}
+	sort.Slice(tagIDs, func(i, j int) bool {
+		a, b := tagIDs[i], tagIDs[j]
+		if tagCount[a] != tagCount[b] {
+			return tagCount[a] > tagCount[b]
+		}
+		return strings.ToLower(g.nodes[a].Label) < strings.ToLower(g.nodes[b].Label)
+	})
+	if len(tagIDs) > maxGlobalGraphTags {
+		tagIDs = tagIDs[:maxGlobalGraphTags]
+	}
+	for _, id := range tagIDs {
+		keep[id] = true
+	}
 	sort.Slice(selected, func(i, j int) bool {
 		a, b := selected[i], selected[j]
 		aa, bb := strings.ToLower(g.nodes[a].Label), strings.ToLower(g.nodes[b].Label)
@@ -202,6 +274,9 @@ func (g relationshipGraph) publicGraph(maxNodes int) graphData {
 	})
 	data := graphData{Truncated: truncated, Nodes: []graphNode{}, Edges: []graphEdge{}}
 	for _, id := range selected {
+		data.Nodes = append(data.Nodes, g.nodes[id])
+	}
+	for _, id := range tagIDs {
 		data.Nodes = append(data.Nodes, g.nodes[id])
 	}
 	for _, edge := range g.edges {
