@@ -317,6 +317,7 @@ html[data-theme="dark"] .chroma .nc, html[data-theme="dark"] .chroma .nn, html[d
 .mobile-toc { display: none; }
 .mobile-context { display: none; margin-top: 2rem; padding: .7rem .8rem; border: 1px solid var(--line); }
 .mobile-context summary { color: var(--accent-strong); cursor: pointer; font-size: .82rem; font-weight: 620; }
+.mobile-context .graph-popup-open { margin: .15rem 0 .6rem; }
 .mobile-context h2 { font-family: inherit; font-size: .78rem; }
 .mobile-context ul { padding-left: 1.1rem; font-size: .82rem; }
 .mobile-context small { display: block; color: var(--muted); font-size: .72rem; }
