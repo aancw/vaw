@@ -123,3 +123,95 @@ func TestTagGraphCanBeDisabled(t *testing.T) {
 		t.Fatalf("tag-only notes should not get local graphs when graph.tags=false, got %d", len(localFiles))
 	}
 }
+
+func TestFrontmatterTagsConnectNotesInGraph(t *testing.T) {
+	vault := t.TempDir()
+	documents := map[string]string{
+		"First clipping.md": `---
+title: "First clipping"
+publish: true
+source: "https://example.com/first"
+author:
+published:
+created: 2026-12-03
+description:
+tags:
+  - "clippings"
+---
+
+Notes captured from a source article.
+`,
+		"Second clipping.md": `---
+title: "Second clipping"
+publish: true
+source: "https://example.com/second"
+author:
+published:
+created: 2026-12-04
+description:
+tags:
+  - "clippings"
+---
+
+Another captured article.
+`,
+	}
+	for name, contents := range documents {
+		if err := os.WriteFile(filepath.Join(vault, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	site, err := content.Load(content.Options{Vault: vault, BasePath: "/", Mode: "explicit", FrontmatterKey: "publish", Include: []string{"**/*.md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(site.Notes) != len(documents) {
+		t.Fatalf("loaded %d notes, want %d", len(site.Notes), len(documents))
+	}
+	for _, note := range site.Notes {
+		if len(note.Tags) != 1 || note.Tags[0] != "clippings" {
+			t.Fatalf("frontmatter tags not loaded for %s: %v", note.Title, note.Tags)
+		}
+	}
+	dir := t.TempDir()
+	if err := Render(dir, config.Defaults(), site); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "graph", "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graph graphData
+	if err := json.Unmarshal(raw, &graph); err != nil {
+		t.Fatal(err)
+	}
+	tagID := -1
+	noteIDs := make(map[int]bool)
+	for _, node := range graph.Nodes {
+		if node.Kind == "tag" {
+			if node.Tag == "clippings" {
+				tagID = node.ID
+			}
+			continue
+		}
+		noteIDs[node.ID] = true
+		if len(node.Tags) != 1 || node.Tags[0] != "clippings" {
+			t.Fatalf("graph node lost frontmatter tags: %+v", node)
+		}
+	}
+	if tagID < 0 {
+		t.Fatalf("graph is missing the frontmatter tag hub: %+v", graph.Nodes)
+	}
+	if len(noteIDs) != len(documents) {
+		t.Fatalf("graph has %d note nodes, want %d", len(noteIDs), len(documents))
+	}
+	connected := 0
+	for _, edge := range graph.Edges {
+		if (edge.From == tagID && noteIDs[edge.To]) || (edge.To == tagID && noteIDs[edge.From]) {
+			connected++
+		}
+	}
+	if connected != len(documents) {
+		t.Fatalf("tag hub connects %d notes, want %d; edges=%+v", connected, len(documents), graph.Edges)
+	}
+}

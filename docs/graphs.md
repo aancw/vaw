@@ -8,7 +8,17 @@ The global graph is at `/graph/` and its data is under `graph/data.json`. It sho
 
 ## Tags as connections
 
-With `graph.tags` enabled, every tag also becomes a node (labelled `#tag`) linked to the notes that carry it, matching how Obsidian connects tags. Tag nodes open the matching tag page. This means a vault with no explicit `[[links]]` still gets edges: notes that share a tag join through the same tag node, and a tag used by one note still appears so choosing that tag keeps a visible connection.
+With `graph.tags` enabled, every tag also becomes a node (labelled `#tag`) linked to the notes that carry it, matching how Obsidian connects tags. Tags come from frontmatter `tags` lists (quoted or plain strings) and inline `#tags`, so notes sharing a frontmatter tag connect through that tag node without any explicit link:
+
+```yaml
+---
+title: "First clipping"
+tags:
+  - "clippings"
+---
+```
+
+Tag nodes open the matching tag page. This means a vault with no explicit `[[links]]` still gets edges: notes that share a tag join through the same tag node, and a tag used by one note still appears so choosing that tag keeps a visible connection.
 
 Tag nodes are not counted against `graph.max_nodes`; the global graph adds at most 120 tag nodes, chosen by how many selected notes use them. Density stays bounded because each note-to-tag edge is created once per note, never once per pair of notes.
 
