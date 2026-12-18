@@ -36,30 +36,53 @@ func registerNotes(notes []*parsedNote) error {
 }
 
 func makeNoteRegistry(notes []*parsedNote) noteRegistry {
-	registry := noteRegistry{byPath: make(map[string]*parsedNote, len(notes)), byKey: make(map[string][]*parsedNote, len(notes)*3)}
+	registry := noteRegistry{byPath: make(map[string]*parsedNote, len(notes)), byKey: make(map[string][]*parsedNote, len(notes)*4)}
+	registerKey := func(note *parsedNote, key string) {
+		key = normalizeKey(key)
+		if key == "" {
+			return
+		}
+		for _, candidate := range registry.byKey[key] {
+			if candidate == note {
+				return
+			}
+		}
+		registry.byKey[key] = append(registry.byKey[key], note)
+	}
 	for _, note := range notes {
 		fullPath := normalizeKey(strings.TrimSuffix(note.note.RelativePath, path.Ext(note.note.RelativePath)))
 		registry.byPath[fullPath] = note
 		keys := []string{fullPath, strings.TrimSuffix(path.Base(note.note.RelativePath), path.Ext(note.note.RelativePath)), note.note.Title, note.note.Slug}
 		keys = append(keys, note.note.Aliases...)
 		for _, key := range keys {
-			key = normalizeKey(key)
-			if key == "" {
-				continue
-			}
-			found := false
-			for _, candidate := range registry.byKey[key] {
-				if candidate == note {
-					found = true
-					break
-				}
-			}
-			if !found {
-				registry.byKey[key] = append(registry.byKey[key], note)
-			}
+			registerKey(note, key)
 		}
 	}
+	// CONTEXT.md is a folder context note: wikilinks may address the folder by
+	// name or vault-relative path instead of the literal CONTEXT filename.
+	for _, note := range notes {
+		if !isFolderContextNote(note.note.RelativePath) {
+			continue
+		}
+		folder := path.Dir(note.note.RelativePath)
+		if folder == "." {
+			continue
+		}
+		folderKey := normalizeKey(folder)
+		if folderKey == "" {
+			continue
+		}
+		if _, exists := registry.byPath[folderKey]; !exists {
+			registry.byPath[folderKey] = note
+		}
+		registerKey(note, path.Base(folder))
+	}
 	return registry
+}
+
+func isFolderContextNote(relativePath string) bool {
+	base := strings.TrimSuffix(path.Base(relativePath), path.Ext(relativePath))
+	return strings.EqualFold(base, "CONTEXT")
 }
 
 func normalizeKey(value string) string {

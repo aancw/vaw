@@ -215,3 +215,47 @@ Another captured article.
 		t.Fatalf("tag hub connects %d notes, want %d; edges=%+v", connected, len(documents), graph.Edges)
 	}
 }
+
+func TestNestedFrontmatterTagsProduceHubsAndTagPages(t *testing.T) {
+	notes := []*content.Note{
+		{RelativePath: "10-areas/health/CONTEXT.md", URL: "/10-areas/health/context/", Title: "Health - Context", Tags: []string{"area/health"}},
+		{RelativePath: "01-journal/2026/2026-02-18.md", URL: "/01-journal/2026/2026-02-18/", Title: "2026-02-18", Tags: []string{"area/health"}},
+	}
+	dir := t.TempDir()
+	if err := Render(dir, config.Defaults(), &content.Site{Notes: notes}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "graph", "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graph graphData
+	if err := json.Unmarshal(raw, &graph); err != nil {
+		t.Fatal(err)
+	}
+	tagID := -1
+	for _, node := range graph.Nodes {
+		if node.Kind != "tag" {
+			continue
+		}
+		if node.Tag != "area/health" || node.Label != "#area/health" || node.URL != "/tags/area/health/" {
+			t.Fatalf("unexpected nested tag node: %+v", node)
+		}
+		tagID = node.ID
+	}
+	if tagID < 0 {
+		t.Fatalf("graph is missing the nested tag hub: %+v", graph.Nodes)
+	}
+	connected := 0
+	for _, edge := range graph.Edges {
+		if edge.From == tagID || edge.To == tagID {
+			connected++
+		}
+	}
+	if connected != len(notes) {
+		t.Fatalf("nested tag hub connects %d notes, want %d; edges=%+v", connected, len(notes), graph.Edges)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tags", "area", "health", "index.html")); err != nil {
+		t.Fatalf("nested tag page missing: %v", err)
+	}
+}

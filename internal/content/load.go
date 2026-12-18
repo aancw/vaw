@@ -488,7 +488,7 @@ func processSourceFile(root *os.Root, f sourceFile, frontmatterKey, mode string,
 	if err != nil {
 		return sourceResult{err: fmt.Errorf("%s: %w", f.rel, err)}
 	}
-	note.Created, note.CreatedAt, err = dateMetadata(metadata, "created")
+	note.Created, note.CreatedAt, err = createdMetadata(metadata)
 	if err != nil {
 		return sourceResult{err: fmt.Errorf("%s: %w", f.rel, err)}
 	}
@@ -563,6 +563,16 @@ func frontmatterLineOffset(data []byte) int {
 		bodyStart++
 	}
 	return bytes.Count(data[:bodyStart], []byte("\n"))
+}
+
+// createdMetadata accepts Obsidian's daily-note "date" property as a fallback
+// when a note does not declare "created".
+func createdMetadata(meta map[string]any) (string, string, error) {
+	created, timestamp, err := dateMetadata(meta, "created")
+	if err != nil || created != "" {
+		return created, timestamp, err
+	}
+	return dateMetadata(meta, "date")
 }
 
 func dateMetadata(meta map[string]any, key string) (string, string, error) {
