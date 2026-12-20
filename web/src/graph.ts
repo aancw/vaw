@@ -247,9 +247,12 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
       nodeLayer.circle(node.x, node.y, radius).fill({ color, alpha: isTag ? (active ? .95 : .3) : (active ? 1 : .25) });
       // A tag filter is a reading mode: the clustered nodes would flood the
       // canvas with titles, so names stay hidden until a node is pointed at.
-      const showLabel = node.id === selected || node.id === hovered || !tag?.value && (
-        isTag || !fitLocalGraph && (node.degree >= 4 || width >= 520 && data.nodes.length < 90 || Boolean(search?.value.trim() || folder?.value))
-      );
+      // The mini local graph is also compact, so its labels appear on hover.
+      const showLabel = fitLocalGraph
+        ? node.id === hovered
+        : node.id === selected || node.id === hovered || !tag?.value && (
+          isTag || node.degree >= 4 || width >= 520 && data.nodes.length < 90 || Boolean(search?.value.trim() || folder?.value)
+        );
       if (showLabel) neededLabels.add(node.id);
     }
     const placements: { label: Text; node: PositionedNode; radius: number }[] = [];
