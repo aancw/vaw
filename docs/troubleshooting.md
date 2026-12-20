@@ -7,7 +7,7 @@
 | Symlink path rejected | Use real paths for vault and output; on macOS `/tmp` and `/var` are symlink aliases, so use their `/private/...` paths when needed |
 | Unknown config field | Phase 1 supports the schema in configuration.md, not all proposed product options |
 | Broken/ambiguous links | Run `vaw check`; qualify duplicate note names with a vault-root path |
-| Missing attachments | Reference the file, check exclusions and supported extensions; symlinks and SVG are rejected |
+| Missing attachments | Reference the file, check exclusions and supported extensions, or configure `assets.search_paths` (with `assets.dynamic: true`) or `assets.static_paths` (with `assets.static: true`); symlinks and SVG are rejected |
 | Assets fail under a subpath | Set `site.base_url` before generation and serve output at that path |
 | Preview still shows old notes | Check rebuild diagnostics, filesystem watcher support and which output your host serves; NFS/SMB may not provide file notifications |
 | Build fails after unpublishing | Failed builds preserve prior output; resolve diagnostics and require a successful rebuild before deployment |

@@ -37,7 +37,7 @@ When content is embedded multiple times, heading and block IDs are prefixed per 
 
 ## Attachments and publication policy
 
-The default `referenced` asset policy copies only allowed attachments referenced from public notes. `allowlist` copies matching eligible attachments and permits them to resolve from notes. `all` copies eligible attachments only when explicitly selected. All policies honor content exclusions. Symlinks are not followed and external resources are never downloaded during a build.
+The default `referenced` asset policy copies only allowed attachments referenced from public notes. `allowlist` copies matching eligible attachments and permits them to resolve from notes. `all` copies eligible attachments only when explicitly selected. All policies honor content exclusions. Symlinks are not followed and external resources are never downloaded during a build. A bare attachment reference resolves relative to the note's folder, then enabled `assets.search_paths` subfolders under that note's folder (when `assets.dynamic` is true), then enabled `assets.static_paths` under the vault root (when `assets.static` is true), then the vault root. Missing subfolders are skipped.
 
 Allowed attachments are PNG, JPEG, GIF, WebP, AVIF, ICO, PDF, MP3, OGG, WAV, MP4, WebM, TXT, and CSV. SVG is excluded because it can contain active content. Attachments are limited to 32 MiB each and aggregate copied assets to 512 MiB. An oversized file selected through `allowlist` or `all` fails the build. `.obsidian`, `.git`, hidden paths, excluded folders, and unrelated files are never copied by these policies.
 

@@ -37,6 +37,10 @@ markdown:
 assets:
   policy: referenced
   allowlist: []
+  dynamic: true
+  search_paths: []
+  static: false
+  static_paths: []
   follow_symlinks: false
   external_downloads: false
 navigation:
@@ -85,6 +89,13 @@ Precedence: defaults, YAML file, `VAW_SITE_TITLE`/`VAW_VAULT`/`VAW_OUTPUT`/`VAW_
 Output must be outside the vault. Existing non-empty output must have the generator's ownership marker. Builds always replace complete output, removing stale files after a note becomes private. `--clean` makes this explicit but does not weaken safety checks.
 
 Asset policy `allowlist` publishes only matching eligible safe-format attachments; `all` explicitly publishes all eligible safe-format attachments and should be reviewed carefully. Exclusions always win. SVG and executable formats are rejected, and symlink following/external downloads must remain false.
+
+Attachment lookup is controlled by two independent switches:
+
+- `assets.dynamic: true` enables `assets.search_paths` relative to each note's folder. With `search_paths: ["assets"]`, `note1-folder/note-1.md` resolves `![[Paste image.png]]` to `note1-folder/assets/Paste image.png`; `note2-folder/note-2.md` resolves its own `note2-folder/assets/Paste image.png`.
+- `assets.static: true` enables `assets.static_paths` relative to `content.directory`. With `static_paths: ["shared-assets"]`, a nested note can resolve `![[Paste image.png]]` to `shared-assets/Paste image.png`.
+
+Set either switch to `false` to ignore its path list. When both are enabled, note-relative paths are checked before vault-relative paths. Lookup order is: the note's own folder, enabled dynamic paths, enabled static paths, then the vault root. Missing folders are skipped, and only referenced eligible attachments are copied.
 
 Raw note HTML is always disabled. Mermaid and math use locally bundled, lazily loaded browser renderers. Disabling them retains readable source. `markdown.max_transclusion_depth` is 1–32; expanded output is limited to 1 KiB–64 MiB per note. Parsing concurrency zero selects a bounded automatic worker count; explicit values are 1–256 (the parser caps active workers).
 

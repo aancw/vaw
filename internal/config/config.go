@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -54,6 +55,10 @@ type Config struct {
 	Assets struct {
 		Policy            string   `yaml:"policy"`
 		Allowlist         []string `yaml:"allowlist"`
+		Dynamic           bool     `yaml:"dynamic"`
+		SearchPaths       []string `yaml:"search_paths"`
+		Static            bool     `yaml:"static"`
+		StaticPaths       []string `yaml:"static_paths"`
 		FollowSymlinks    bool     `yaml:"follow_symlinks"`
 		ExternalDownloads bool     `yaml:"external_downloads"`
 	} `yaml:"assets"`
@@ -135,6 +140,8 @@ func Defaults() Config {
 	c.Markdown.MaxTransclusionDepth = 8
 	c.Markdown.MaxExpandedBytes = 8 << 20
 	c.Assets.Policy = "referenced"
+	c.Assets.Dynamic = true
+	c.Assets.Static = false
 	c.Navigation.Explorer = true
 	c.Navigation.Breadcrumbs = true
 	c.Navigation.Tags = true
@@ -309,10 +316,43 @@ func (c Config) Validate() error {
 	if c.Assets.Policy != "referenced" && c.Assets.Policy != "allowlist" && c.Assets.Policy != "all" {
 		return fmt.Errorf("assets.policy must be referenced, allowlist or all")
 	}
+	for _, field := range []struct {
+		name   string
+		values []string
+	}{
+		{"assets.search_paths", c.Assets.SearchPaths},
+		{"assets.static_paths", c.Assets.StaticPaths},
+	} {
+		for _, value := range field.values {
+			normalized := strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
+			clean := path.Clean(normalized)
+			if normalized == "" || path.IsAbs(normalized) || (len(normalized) >= 2 && normalized[1] == ':') || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || hasParentSegment(normalized) || hiddenConfigPath(clean) {
+				return fmt.Errorf("%s entries must be visible relative directories", field.name)
+			}
+		}
+	}
 	if c.Assets.FollowSymlinks || c.Assets.ExternalDownloads {
 		return fmt.Errorf("asset symlink following and external downloads are unsupported; keep both false")
 	}
 	return nil
+}
+
+func hiddenConfigPath(value string) bool {
+	for _, segment := range strings.Split(value, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasParentSegment(value string) bool {
+	for _, segment := range strings.Split(value, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 func (c Config) BasePath() string {
 	u, _ := url.Parse(c.Site.BaseURL)

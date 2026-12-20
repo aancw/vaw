@@ -31,7 +31,14 @@ func Analyze(c config.Config) (*content.Site, error) {
 	if _, err := safeOutput(c.Output.Directory, c.Content.Directory); err != nil {
 		return nil, err
 	}
-	return content.Load(content.Options{Vault: c.Content.Directory, BasePath: c.BasePath(), Mode: c.Publishing.Mode, FrontmatterKey: c.Publishing.FrontmatterKey, Include: c.Content.Include, Exclude: c.Content.Exclude, MaxFileBytes: 16 << 20, MaxTransclusionDepth: c.Markdown.MaxTransclusionDepth, MaxExpandedBytes: int64(c.Markdown.MaxExpandedBytes), DisableTransclusion: !c.Markdown.Transclusion, Concurrency: c.Build.Concurrency, AssetPolicy: c.Assets.Policy, AssetAllowlist: c.Assets.Allowlist, FollowSymlinks: c.Assets.FollowSymlinks, ExternalDownloads: c.Assets.ExternalDownloads})
+	var dynamicPaths, staticPaths []string
+	if c.Assets.Dynamic {
+		dynamicPaths = c.Assets.SearchPaths
+	}
+	if c.Assets.Static {
+		staticPaths = c.Assets.StaticPaths
+	}
+	return content.Load(content.Options{Vault: c.Content.Directory, BasePath: c.BasePath(), Mode: c.Publishing.Mode, FrontmatterKey: c.Publishing.FrontmatterKey, Include: c.Content.Include, Exclude: c.Content.Exclude, MaxFileBytes: 16 << 20, MaxTransclusionDepth: c.Markdown.MaxTransclusionDepth, MaxExpandedBytes: int64(c.Markdown.MaxExpandedBytes), DisableTransclusion: !c.Markdown.Transclusion, Concurrency: c.Build.Concurrency, AssetPolicy: c.Assets.Policy, AssetAllowlist: c.Assets.Allowlist, AssetSearchPaths: dynamicPaths, StaticAssetSearchPaths: staticPaths, FollowSymlinks: c.Assets.FollowSymlinks, ExternalDownloads: c.Assets.ExternalDownloads})
 }
 func Build(c config.Config) (*Result, error) {
 	start := time.Now()

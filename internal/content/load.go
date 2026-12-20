@@ -174,6 +174,14 @@ func Load(opts Options) (*Site, error) {
 	if assetPolicy == "allowlist" && len(assetAllowlist) == 0 {
 		return nil, errors.New("asset allowlist policy requires at least one allowlist pattern")
 	}
+	assetSearchPaths, err := normalizeAssetSearchPaths(opts.AssetSearchPaths)
+	if err != nil {
+		return nil, err
+	}
+	staticAssetSearchPaths, err := normalizeAssetSearchPaths(opts.StaticAssetSearchPaths)
+	if err != nil {
+		return nil, err
+	}
 
 	files := make([]sourceFile, 0, 256)
 	var discovered int
@@ -233,6 +241,7 @@ func Load(opts Options) (*Site, error) {
 		}
 		assetFiles[f.rel] = f
 	}
+	assets := assetIndex{root: root, files: assetFiles, dynamicPaths: assetSearchPaths, staticPaths: staticAssetSearchPaths, exclude: exclude}
 	workers := opts.Concurrency
 	if workers <= 0 {
 		workers = runtime.GOMAXPROCS(0)
@@ -326,7 +335,7 @@ func Load(opts Options) (*Site, error) {
 		expandedBytes = defaultMaxExpandedBytes
 	}
 	for _, current := range notes {
-		if err := resolveDocument(root, basePath, current, registry, assetFiles, exclude, site, !opts.DisableTransclusion); err != nil {
+		if err := resolveDocument(basePath, current, registry, assets, site, !opts.DisableTransclusion); err != nil {
 			return nil, fmt.Errorf("resolve %s: %w", current.note.RelativePath, err)
 		}
 		refreshHeadingText(current.note, current.root, current.source)
@@ -394,6 +403,7 @@ func Load(opts Options) (*Site, error) {
 				return nil, fmt.Errorf("%s exceeds the %d byte attachment limit", f.rel, maxAssetBytes)
 			}
 			asset := Asset{SourcePath: filepath.Join(root, filepath.FromSlash(f.rel)), SourceRelativePath: f.rel, OutputPath: path.Join("assets", "media", f.rel), identity: f.info}
+			asset.size = f.info.Size()
 			if !seen[asset.OutputPath] {
 				site.Assets = append(site.Assets, asset)
 				seen[asset.OutputPath] = true
@@ -402,15 +412,9 @@ func Load(opts Options) (*Site, error) {
 	}
 	var totalAssetBytes int64
 	for _, asset := range site.Assets {
-		rel, err := filepath.Rel(root, asset.SourcePath)
-		if err != nil {
-			return nil, fmt.Errorf("resolve attachment path: %w", err)
-		}
-		if file, ok := assetFiles[filepath.ToSlash(rel)]; ok {
-			totalAssetBytes += file.info.Size()
-			if totalAssetBytes > maxTotalAssetBytes {
-				return nil, fmt.Errorf("published attachment output exceeds the %d byte aggregate limit", maxTotalAssetBytes)
-			}
+		totalAssetBytes += asset.size
+		if totalAssetBytes > maxTotalAssetBytes {
+			return nil, fmt.Errorf("published attachment output exceeds the %d byte aggregate limit", maxTotalAssetBytes)
 		}
 	}
 	if err := validateAssetPaths(site.Assets); err != nil {

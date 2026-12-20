@@ -374,6 +374,67 @@ publish: true
 	}
 }
 
+func TestAssetSearchPathsResolveBareAttachmentNames(t *testing.T) {
+	root := t.TempDir()
+	writeVaultFile(t, root, "note1-folder/note-1.md", "---\npublish: true\n---\n![[Paste image.png]]\n![pasted](Paste%20image.png)\n")
+	writeVaultFile(t, root, "note1-folder/assets/Paste image.png", "note1-image")
+	writeVaultFile(t, root, "note2-folder/note-2.md", "---\npublish: true\n---\n![[Paste image.png]]\n")
+	writeVaultFile(t, root, "note2-folder/assets/Paste image.png", "note2-image")
+	writeVaultFile(t, root, "assets/Paste image.png", "root-image")
+
+	site, err := Load(Options{Vault: root, AssetSearchPaths: []string{"assets/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := findNote(site, "note1-folder/note-1.md")
+	second := findNote(site, "note2-folder/note-2.md")
+	if first == nil || second == nil {
+		t.Fatal("notes missing")
+	}
+	if count := strings.Count(first.HTML, "/assets/media/note1-folder/assets/Paste%20image.png"); count != 2 {
+		t.Fatalf("note1 tag image references = %d, HTML: %s", count, first.HTML)
+	}
+	if !strings.Contains(second.HTML, "/assets/media/note2-folder/assets/Paste%20image.png") {
+		t.Fatalf("note2 dynamic asset reference missing: %s", second.HTML)
+	}
+	if hasAsset(site, "assets/media/assets/Paste image.png") {
+		t.Fatalf("root asset should not replace per-note assets: %+v", site.Assets)
+	}
+	for _, invalid := range [][]string{{"../assets"}, {".assets"}} {
+		if _, err := Load(Options{Vault: root, AssetSearchPaths: invalid}); err == nil {
+			t.Fatalf("invalid asset search path %q accepted", invalid)
+		}
+	}
+}
+
+func TestStaticAssetSearchPathResolvesFromVaultRoot(t *testing.T) {
+	root := t.TempDir()
+	writeVaultFile(t, root, "note-folder/note.md", "---\npublish: true\n---\n![[Paste image.png]]\n")
+	writeVaultFile(t, root, "note-folder/assets/Paste image.png", "dynamic-image")
+	writeVaultFile(t, root, "shared-assets/Paste image.png", "static-image")
+
+	staticSite, err := Load(Options{Vault: root, StaticAssetSearchPaths: []string{"shared-assets"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := findNote(staticSite, "note-folder/note.md")
+	if note == nil || !strings.Contains(note.HTML, "/assets/media/shared-assets/Paste%20image.png") {
+		t.Fatalf("static asset reference missing: %+v", note)
+	}
+	if !hasAsset(staticSite, "assets/media/shared-assets/Paste image.png") {
+		t.Fatalf("static asset missing: %+v", staticSite.Assets)
+	}
+
+	bothSite, err := Load(Options{Vault: root, AssetSearchPaths: []string{"assets"}, StaticAssetSearchPaths: []string{"shared-assets"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := findNote(bothSite, "note-folder/note.md")
+	if both == nil || !strings.Contains(both.HTML, "/assets/media/note-folder/assets/Paste%20image.png") {
+		t.Fatalf("note-relative asset should take precedence: %+v", both)
+	}
+}
+
 func TestFrontmatterValidationAliasAmbiguityAndDeterminism(t *testing.T) {
 	root := t.TempDir()
 	writeVaultFile(t, root, "index.md", "---\npublish: true\n---\n[[shared]]\n")

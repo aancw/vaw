@@ -93,6 +93,89 @@ func TestStrictBuildContinuesWithUnresolvedImageWarning(t *testing.T) {
 		t.Fatalf("build output missing: %v", err)
 	}
 }
+
+func TestBuildResolvesDynamicSearchPathPerNote(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(d, "vaw.yaml")
+	if err := os.WriteFile(configPath, []byte("site:\n  title: Search path\ncontent:\n  directory: content\noutput:\n  directory: dist\nassets:\n  search_paths: [\"missing\", \"assets\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(d, "content", "note-folder", "assets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "content", "note-folder", "note.md"), []byte("---\npublish: true\n---\n![[Paste image.png]]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "content", "note-folder", "assets", "Paste image.png"), []byte("NOTE_IMAGE_BYTES"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(configPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Build(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Site.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", result.Site.Diagnostics)
+	}
+	data, err := os.ReadFile(filepath.Join(d, "dist", "assets", "media", "note-folder", "assets", "Paste image.png"))
+	if err != nil || string(data) != "NOTE_IMAGE_BYTES" {
+		t.Fatalf("published note asset = %q, %v", data, err)
+	}
+	cached, err := Build(c)
+	if err != nil || !cached.CacheHit {
+		t.Fatalf("second build cache hit = %v, %v", cached, err)
+	}
+}
+
+func TestBuildRespectsStaticAndDynamicAssetToggles(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(d, "vaw.yaml")
+	if err := os.WriteFile(configPath, []byte("site:\n  title: Asset modes\ncontent:\n  directory: content\noutput:\n  directory: dist\nassets:\n  dynamic: false\n  search_paths: [\"assets\"]\n  static: true\n  static_paths: [\"shared-assets\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(d, "content", "note-folder", "assets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(d, "content", "shared-assets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "content", "note-folder", "note.md"), []byte("---\npublish: true\n---\n![[Paste image.png]]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "content", "note-folder", "assets", "Paste image.png"), []byte("DYNAMIC_IMAGE_BYTES"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "content", "shared-assets", "Paste image.png"), []byte("STATIC_IMAGE_BYTES"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(configPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Build(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Site.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", result.Site.Diagnostics)
+	}
+	data, err := os.ReadFile(filepath.Join(d, "dist", "assets", "media", "shared-assets", "Paste image.png"))
+	if err != nil || string(data) != "STATIC_IMAGE_BYTES" {
+		t.Fatalf("published static asset = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(d, "dist", "assets", "media", "note-folder", "assets", "Paste image.png")); !os.IsNotExist(err) {
+		t.Fatalf("disabled dynamic asset was published: %v", err)
+	}
+}
 func TestOutputSafety(t *testing.T) {
 	c, d := setup(t)
 	note(t, c, "index.md", "---\npublish: true\n---\n# Notes\n")

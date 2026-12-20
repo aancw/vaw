@@ -39,6 +39,10 @@ markdown:
 assets:
   policy: referenced # referenced, allowlist, or all
   allowlist: [] # Example: ["Images/**", "Documents/*.pdf"]
+  dynamic: true # Search search_paths relative to each note's folder.
+  search_paths: [] # Used when dynamic is true. Example: ["assets"].
+  static: false # Search static_paths relative to content.directory.
+  static_paths: [] # Used when static is true. Example: ["shared-assets"].
   follow_symlinks: false
   external_downloads: false
 

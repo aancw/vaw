@@ -55,3 +55,31 @@ func TestTypographyPresetValidation(t *testing.T) {
 		t.Fatal("accepted unsupported typography preset")
 	}
 }
+
+func TestAssetSearchPathValidation(t *testing.T) {
+	c := Defaults()
+	if !c.Assets.Dynamic || c.Assets.Static {
+		t.Fatalf("asset search defaults = dynamic:%v static:%v", c.Assets.Dynamic, c.Assets.Static)
+	}
+	for _, path := range []string{"assets", "notes/attachments/"} {
+		c.Assets.SearchPaths = []string{path}
+		if err := c.Validate(); err != nil {
+			t.Fatalf("valid search path %q rejected: %v", path, err)
+		}
+	}
+	for _, path := range []string{"", ".", "..", "../assets", "/assets", "assets/../secret", ".hidden", "C:/assets"} {
+		c.Assets.SearchPaths = []string{path}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("invalid search path %q accepted", path)
+		}
+	}
+	c.Assets.SearchPaths = nil
+	c.Assets.StaticPaths = []string{"shared-assets"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid static path rejected: %v", err)
+	}
+	c.Assets.StaticPaths = []string{"../shared-assets"}
+	if err := c.Validate(); err == nil {
+		t.Fatal("invalid static path accepted")
+	}
+}

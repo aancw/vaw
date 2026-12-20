@@ -17,6 +17,14 @@ type noteRegistry struct {
 	byKey  map[string][]*parsedNote
 }
 
+type assetIndex struct {
+	root         string
+	files        map[string]sourceFile
+	dynamicPaths []string
+	staticPaths  []string
+	exclude      []*regexp.Regexp
+}
+
 func registerNotes(notes []*parsedNote) error {
 	seen := make(map[string]string, len(notes))
 	reserved := map[string]bool{"assets": true, "tags": true, "graph": true, "search": true, "browse": true, "404": true, "sitemap": true, "robots": true, "rss": true}
@@ -207,7 +215,7 @@ func standaloneNoteEmbed(link *WikiLink) bool {
 	return ok && paragraph.FirstChild() == link && link.NextSibling() == nil
 }
 
-func resolveDocument(root, basePath string, current *parsedNote, registry noteRegistry, assetFiles map[string]sourceFile, exclude []*regexp.Regexp, site *Site, enableTransclusion bool) error {
+func resolveDocument(basePath string, current *parsedNote, registry noteRegistry, assets assetIndex, site *Site, enableTransclusion bool) error {
 	type pendingRelationship struct {
 		target *parsedNote
 		url    string
@@ -264,7 +272,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				return ast.WalkSkipChildren, nil
 			}
 			if n.Embed {
-				if asset, assetURL, ok := resolveAsset(root, current, n.Target, assetFiles, exclude); ok {
+				if asset, assetURL, ok := resolveAsset(assets, current, n.Target); ok {
 					n.Resolved = true
 					n.ResolvedAsset = &asset
 					n.URL = withBasePath(basePath, assetURL)
@@ -279,7 +287,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				n.Display = "Unavailable attachment"
 				site.Diagnostics = append(site.Diagnostics, diagnostic(current, n, "unresolved-reference", "an embedded attachment is unavailable or not publishable", SeverityWarning))
 			} else {
-				if asset, assetURL, ok := resolveAsset(root, current, n.Target, assetFiles, exclude); ok {
+				if asset, assetURL, ok := resolveAsset(assets, current, n.Target); ok {
 					n.Resolved = true
 					n.ResolvedAsset = &asset
 					n.URL = withBasePath(basePath, assetURL)
@@ -328,7 +336,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 				pending = append(pending, pendingRelationship{target: note, url: urlPath, kind: "link", node: n})
 				return ast.WalkContinue, nil
 			}
-			if asset, assetURL, ok := resolveAsset(root, current, destination, assetFiles, exclude); ok {
+			if asset, assetURL, ok := resolveAsset(assets, current, destination); ok {
 				current.assets[asset.OutputPath] = asset
 				n.Destination = []byte(withBasePath(basePath, assetURL))
 				return ast.WalkContinue, nil
@@ -341,7 +349,7 @@ func resolveDocument(root, basePath string, current *parsedNote, registry noteRe
 			if safeExternalDestination(destination) {
 				return ast.WalkSkipChildren, nil
 			}
-			if asset, assetURL, ok := resolveAsset(root, current, destination, assetFiles, exclude); ok && isImageExtension(path.Ext(asset.OutputPath)) {
+			if asset, assetURL, ok := resolveAsset(assets, current, destination); ok && isImageExtension(path.Ext(asset.OutputPath)) {
 				current.assets[asset.OutputPath] = asset
 				n.Destination = []byte(withBasePath(basePath, assetURL))
 				return ast.WalkSkipChildren, nil
@@ -467,7 +475,7 @@ func safeExternalDestination(destination string) bool {
 	}
 }
 
-func resolveAsset(root string, current *parsedNote, raw string, assetFiles map[string]sourceFile, exclude []*regexp.Regexp) (Asset, string, bool) {
+func resolveAsset(assets assetIndex, current *parsedNote, raw string) (Asset, string, bool) {
 	filePart, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
 	filePart, _, _ = strings.Cut(filePart, "?")
 	if filePart == "" {
@@ -487,25 +495,56 @@ func resolveAsset(root string, current *parsedNote, raw string, assetFiles map[s
 	}
 	cleanInput := path.Clean(filePart)
 	var candidates []string
-	if !rootRelative {
+	if !rootRelative && cleanInput != ".." && !strings.HasPrefix(cleanInput, "../") {
 		candidates = append(candidates, path.Clean(path.Join(path.Dir(current.note.RelativePath), filePart)))
+		for _, searchPath := range assets.dynamicPaths {
+			candidates = append(candidates, path.Clean(path.Join(path.Dir(current.note.RelativePath), searchPath, filePart)))
+		}
+		for _, staticPath := range assets.staticPaths {
+			joined := path.Clean(path.Join(staticPath, filePart))
+			if strings.HasPrefix(joined, staticPath+"/") {
+				candidates = append(candidates, joined)
+			}
+		}
 	}
 	if cleanInput != ".." && !strings.HasPrefix(cleanInput, "../") {
 		candidates = append(candidates, cleanInput)
 	}
 	for _, candidate := range candidates {
-		if candidate == ".." || strings.HasPrefix(candidate, "../") || hiddenPath(candidate) || matchesAny(exclude, candidate) {
+		if candidate == ".." || strings.HasPrefix(candidate, "../") || hiddenPath(candidate) || matchesAny(assets.exclude, candidate) {
 			continue
 		}
-		f, ok := assetFiles[candidate]
+		f, ok := assets.files[candidate]
 		if !ok || f.info.Size() > maxAssetBytes {
 			continue
 		}
 		output := path.Join("assets", "media", candidate)
-		asset := Asset{SourcePath: filepath.Join(root, filepath.FromSlash(candidate)), SourceRelativePath: candidate, OutputPath: output, identity: f.info}
+		asset := Asset{SourcePath: filepath.Join(assets.root, filepath.FromSlash(candidate)), SourceRelativePath: candidate, OutputPath: output, identity: f.info, size: f.info.Size()}
 		return asset, "/" + escapeURLPath(output), true
 	}
 	return Asset{}, "", false
+}
+
+func normalizeAssetSearchPaths(values []string) ([]string, error) {
+	paths := make([]string, 0, len(values))
+	for _, value := range values {
+		normalized := strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
+		clean := path.Clean(normalized)
+		if normalized == "" || path.IsAbs(normalized) || (len(normalized) >= 2 && normalized[1] == ':') || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || hasParentAssetSegment(normalized) || hiddenPath(clean) {
+			return nil, fmt.Errorf("asset search path %q must be a visible relative directory", value)
+		}
+		paths = append(paths, clean)
+	}
+	return paths, nil
+}
+
+func hasParentAssetSegment(value string) bool {
+	for _, segment := range strings.Split(value, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func safeAssetExtension(ext string) bool {

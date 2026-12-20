@@ -46,6 +46,7 @@ type Note struct {
 type Asset struct {
 	SourcePath, SourceRelativePath, OutputPath string
 	identity                                   fs.FileInfo
+	size                                       int64
 }
 
 // Open returns an attachment only if it is still the regular file discovered
@@ -113,6 +114,8 @@ type Options struct {
 	Concurrency                           int
 	AssetPolicy                           string
 	AssetAllowlist                        []string
+	AssetSearchPaths                      []string
+	StaticAssetSearchPaths                []string
 	FollowSymlinks                        bool
 	ExternalDownloads                     bool
 }
