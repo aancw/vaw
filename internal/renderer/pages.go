@@ -342,50 +342,55 @@ func noteExcerpt(note *content.Note, limit int) string {
 	return text
 }
 
-func writeBrowsePages(output string, cfg config.Config, pageTmpl *template.Template, themeAssets map[string]string, notes []*content.Note, searchURL, graphURL string, nav *navigationIndex) error {
+func writeBrowsePages(output string, cfg config.Config, pageTmpl *template.Template, themeAssets map[string]string, notes []*content.Note, searchURL, graphURL string, nav *navigationIndex, cache *pageCache, salt string) error {
 	pageCount := max(1, (len(notes)+browsePageSize-1)/browsePageSize)
+	jobs := make([]func() error, pageCount)
 	for page := 1; page <= pageCount; page++ {
-		start := (page - 1) * browsePageSize
-		end := min(len(notes), start+browsePageSize)
-		items := make([]navNote, 0, end-start)
-		for _, note := range notes[start:end] {
-			item := archiveItem(cfg, note, true)
-			item.Path = filepath.ToSlash(note.RelativePath)
-			items = append(items, item)
-		}
-		route := "/browse/"
-		out := filepath.Join("browse", "index.html")
-		if page > 1 {
-			route = fmt.Sprintf("/browse/page/%d/", page)
-			out = filepath.Join("browse", "page", fmt.Sprint(page), "index.html")
-		}
-		data := makePage(cfg, nav.tree(nil), &content.Note{Title: "Browse notes"}, publicURL(cfg.BasePath(), route), themeAssets, searchURL, graphURL, "", nil, true, false, false, page, pageCount)
-		data.Breadcrumbs = []crumb{{Name: "Browse"}}
-		if len(notes) == 0 {
-			data.ArchiveDescription = "There are no published notes yet."
-		} else {
-			data.ArchiveDescription = fmt.Sprintf("Published notes %d–%d of %d.", start+1, end, len(notes))
-		}
-		data.ArchiveItems = items
-		if page > 1 {
-			if page == 2 {
-				data.PreviousPageURL = publicURL(cfg.BasePath(), "/browse/")
-			} else {
-				data.PreviousPageURL = publicURL(cfg.BasePath(), fmt.Sprintf("/browse/page/%d/", page-1))
+		page := page
+		jobs[page-1] = func() error {
+			start := (page - 1) * browsePageSize
+			end := min(len(notes), start+browsePageSize)
+			items := make([]navNote, 0, end-start)
+			for _, note := range notes[start:end] {
+				item := archiveItem(cfg, note, true)
+				item.Path = filepath.ToSlash(note.RelativePath)
+				items = append(items, item)
 			}
-		}
-		if page < pageCount {
-			data.NextPageURL = publicURL(cfg.BasePath(), fmt.Sprintf("/browse/page/%d/", page+1))
-		}
-		data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
-		if err := renderAt(output, out, data, pageTmpl); err != nil {
-			return fmt.Errorf("render browse page %d: %w", page, err)
+			route := "/browse/"
+			out := filepath.Join("browse", "index.html")
+			if page > 1 {
+				route = fmt.Sprintf("/browse/page/%d/", page)
+				out = filepath.Join("browse", "page", fmt.Sprint(page), "index.html")
+			}
+			data := makePage(cfg, nav.tree(nil), &content.Note{Title: "Browse notes"}, publicURL(cfg.BasePath(), route), themeAssets, searchURL, graphURL, "", nil, true, false, false, page, pageCount)
+			data.Breadcrumbs = []crumb{{Name: "Browse"}}
+			if len(notes) == 0 {
+				data.ArchiveDescription = "There are no published notes yet."
+			} else {
+				data.ArchiveDescription = fmt.Sprintf("Published notes %d–%d of %d.", start+1, end, len(notes))
+			}
+			data.ArchiveItems = items
+			if page > 1 {
+				if page == 2 {
+					data.PreviousPageURL = publicURL(cfg.BasePath(), "/browse/")
+				} else {
+					data.PreviousPageURL = publicURL(cfg.BasePath(), fmt.Sprintf("/browse/page/%d/", page-1))
+				}
+			}
+			if page < pageCount {
+				data.NextPageURL = publicURL(cfg.BasePath(), fmt.Sprintf("/browse/page/%d/", page+1))
+			}
+			data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
+			if err := renderPage(output, filepath.ToSlash(out), data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
+				return fmt.Errorf("render browse page %d: %w", page, err)
+			}
+			return nil
 		}
 	}
-	return nil
+	return runParallel(renderWorkers(cfg), jobs)
 }
 
-func writeTagPages(output string, cfg config.Config, pageTmpl *template.Template, themeAssets map[string]string, notes []*content.Note, searchURL, graphURL string, nav *navigationIndex) error {
+func writeTagPages(output string, cfg config.Config, pageTmpl *template.Template, themeAssets map[string]string, notes []*content.Note, searchURL, graphURL string, nav *navigationIndex, cache *pageCache, salt string) error {
 	tagNotes := make(map[string][]*content.Note)
 	tagNames := make(map[string]string)
 	for _, note := range notes {
@@ -416,43 +421,47 @@ func writeTagPages(output string, cfg config.Config, pageTmpl *template.Template
 	}
 	sort.Strings(tags)
 	sort.Slice(entries, func(i, j int) bool { return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name) })
+	jobs := make([]func() error, 0, len(tags)+1)
 	if cfg.Navigation.Tags {
-		data := makePage(cfg, nav.tree(nil), &content.Note{Title: "Tags"}, publicURL(cfg.BasePath(), "/tags/"), themeAssets, searchURL, graphURL, "", nil, true, false, false, 1, 1)
-		data.Breadcrumbs = []crumb{{Name: "Tags"}}
-		data.ArchiveDescription = fmt.Sprintf("Browse %d tags across published notes.", len(entries))
-		data.TagEntries = entries
-		data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
-		if err := renderAt(output, filepath.Join("tags", "index.html"), data, pageTmpl); err != nil {
-			return fmt.Errorf("render tag index: %w", err)
-		}
+		jobs = append(jobs, func() error {
+			data := makePage(cfg, nav.tree(nil), &content.Note{Title: "Tags"}, publicURL(cfg.BasePath(), "/tags/"), themeAssets, searchURL, graphURL, "", nil, true, false, false, 1, 1)
+			data.Breadcrumbs = []crumb{{Name: "Tags"}}
+			data.ArchiveDescription = fmt.Sprintf("Browse %d tags across published notes.", len(entries))
+			data.TagEntries = entries
+			data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
+			if err := renderPage(output, filepath.ToSlash(filepath.Join("tags", "index.html")), data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
+				return fmt.Errorf("render tag index: %w", err)
+			}
+			return nil
+		})
 	}
 	for _, route := range tags {
-		name := tagNames[route]
-		data := makePage(cfg, nav.tree(nil), &content.Note{Title: "#" + name, Tags: []string{name}}, publicURL(cfg.BasePath(), route), themeAssets, searchURL, graphURL, "", nil, true, true, false, 1, 1)
-		data.Breadcrumbs = []crumb{{Name: "Tags", URL: publicURL(cfg.BasePath(), "/tags/")}, {Name: "#" + name}}
-		count := len(tagNotes[route])
-		noteLabel := "notes"
-		if count == 1 {
-			noteLabel = "note"
-		}
-		data.ArchiveDescription = fmt.Sprintf("%d published %s tagged #%s.", count, noteLabel, name)
-		for _, note := range tagNotes[route] {
-			folder := filepath.ToSlash(filepath.Dir(note.RelativePath))
-			if folder == "." {
-				folder = ""
+		route := route
+		jobs = append(jobs, func() error {
+			name := tagNames[route]
+			data := makePage(cfg, nav.tree(nil), &content.Note{Title: "#" + name, Tags: []string{name}}, publicURL(cfg.BasePath(), route), themeAssets, searchURL, graphURL, "", nil, true, true, false, 1, 1)
+			data.Breadcrumbs = []crumb{{Name: "Tags", URL: publicURL(cfg.BasePath(), "/tags/")}, {Name: "#" + name}}
+			count := len(tagNotes[route])
+			noteLabel := "notes"
+			if count == 1 {
+				noteLabel = "note"
 			}
-			data.ArchiveItems = append(data.ArchiveItems, archiveItem(cfg, note, false))
-		}
-		data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
-		out, err := routePath(route)
-		if err != nil {
-			return fmt.Errorf("render: unsafe tag route %q: %w", route, err)
-		}
-		if err := renderAt(output, out, data, pageTmpl); err != nil {
-			return fmt.Errorf("render tag %q: %w", name, err)
-		}
+			data.ArchiveDescription = fmt.Sprintf("%d published %s tagged #%s.", count, noteLabel, name)
+			for _, note := range tagNotes[route] {
+				data.ArchiveItems = append(data.ArchiveItems, archiveItem(cfg, note, false))
+			}
+			data.CanonicalURL = canonicalURL(cfg, data.URL, data.NoIndex)
+			out, err := routePath(route)
+			if err != nil {
+				return fmt.Errorf("render: unsafe tag route %q: %w", route, err)
+			}
+			if err := renderPage(output, filepath.ToSlash(out), data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
+				return fmt.Errorf("render tag %q: %w", name, err)
+			}
+			return nil
+		})
 	}
-	return nil
+	return runParallel(renderWorkers(cfg), jobs)
 }
 
 func tagURL(value string) string {

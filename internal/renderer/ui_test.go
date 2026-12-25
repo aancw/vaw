@@ -59,7 +59,7 @@ func TestArticleOutlineAndSidebarGraph(t *testing.T) {
 		t.Fatal("title outline removal mutated note metadata")
 	}
 	dir := t.TempDir()
-	if err := renderAt(dir, "index.html", data, pageTemplate); err != nil {
+	if err := renderPage(dir, "index.html", data, pageTemplate, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	page, _ := os.ReadFile(filepath.Join(dir, "index.html"))

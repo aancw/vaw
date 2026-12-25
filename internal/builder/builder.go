@@ -2,6 +2,8 @@
 package builder
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,11 +19,27 @@ import (
 
 const marker = ".vaw-output"
 
+// pageCachePath returns the page manifest location for a build, or "" when
+// incremental rendering is disabled or the cache directory is unsafe.
+func pageCachePath(c config.Config, out string) string {
+	if !c.Build.Incremental {
+		return ""
+	}
+	dir, err := cacheDir(c, out)
+	if err != nil {
+		return ""
+	}
+	key := sha256.Sum256([]byte(out))
+	return filepath.Join(dir, hex.EncodeToString(key[:])+".pages.json")
+}
+
 type Result struct {
-	Site     *content.Site `json:"site"`
-	Duration time.Duration `json:"duration_ns"`
-	Output   string        `json:"output"`
-	CacheHit bool          `json:"cache_hit"`
+	Site       *content.Site `json:"site"`
+	Duration   time.Duration `json:"duration_ns"`
+	Output     string        `json:"output"`
+	CacheHit   bool          `json:"cache_hit"`
+	PageHits   int           `json:"page_hits"`
+	PageMisses int           `json:"page_misses"`
 }
 
 func Analyze(c config.Config) (*content.Site, error) {
@@ -90,9 +108,15 @@ func Build(c config.Config) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = renderer.Render(stage, renderConfig, site); err != nil {
+	var stats renderer.RenderStats
+	if err = renderer.RenderWithOptions(stage, renderConfig, site, renderer.RenderOptions{
+		CachePath:      pageCachePath(c, out),
+		PreviousOutput: out,
+		Stats:          &stats,
+	}); err != nil {
 		return nil, err
 	}
+	result.PageHits, result.PageMisses = stats.PageHits, stats.PageMisses
 	if err = writeMetadata(stage, c, site); err != nil {
 		return nil, err
 	}

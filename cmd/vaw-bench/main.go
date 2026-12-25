@@ -34,6 +34,8 @@ type metrics struct {
 	ColdCacheHit         bool    `json:"cold_cache_hit"`
 	WarmCacheHit         bool    `json:"warm_cache_hit"`
 	ChangedCacheHit      bool    `json:"changed_cache_hit"`
+	PageHits             int     `json:"page_hits"`
+	PageMisses           int     `json:"page_misses"`
 	PeakHeapBytes        uint64  `json:"peak_heap_bytes_sampled"`
 	TotalAllocBytes      uint64  `json:"total_alloc_bytes"`
 	GeneratedFiles       int64   `json:"generated_files"`
@@ -219,7 +221,7 @@ func benchmarkSize(root string, count int) (metrics, error) {
 		return metrics{}, err
 	}
 	row.ChangedNoteBuildMS = elapsedMS(start)
-	row.ChangedCacheHit = changed.CacheHit
+	row.PageHits, row.PageMisses = changed.PageHits, changed.PageMisses
 	if err := assertPrivateSentinelAbsent(output, sentinel); err != nil {
 		close(stop)
 		<-done

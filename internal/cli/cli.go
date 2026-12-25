@@ -144,6 +144,8 @@ func New(version string) *cobra.Command {
 				summary["duration_ms"] = result.Duration.Milliseconds()
 				summary["output"] = result.Output
 				summary["cache_hit"] = result.CacheHit
+				summary["page_hits"] = result.PageHits
+				summary["page_misses"] = result.PageMisses
 			}
 			if jsonOutput {
 				enc := json.NewEncoder(cmd.OutOrStdout())

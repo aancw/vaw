@@ -1,7 +1,6 @@
 package renderer
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -206,7 +205,36 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
 // Render writes one static HTML document for each public note plus a static 404 page.
 // The caller is responsible for rendering into a staged output directory and swapping
 // it into place only after the complete build succeeds.
+// RenderOptions lets the builder reuse rendered pages from a previous build.
+type RenderOptions struct {
+	// CachePath, when set, loads a page manifest from this file and saves
+	// the updated manifest back to it.
+	CachePath string
+	// PreviousOutput is the previous build's output directory.
+	// Cached pages are copied from here. Empty disables reuse.
+	PreviousOutput string
+	// Stats, when set, receives page cache hit and miss counts.
+	Stats *RenderStats
+}
+
+// RenderStats reports how many pages were copied from the previous build
+// instead of re-rendered.
+type RenderStats struct {
+	PageHits   int
+	PageMisses int
+}
+
+func RenderWithOptions(dir string, cfg config.Config, site *content.Site, opts RenderOptions) error {
+	return render(dir, cfg, site, opts)
+}
+
+// Render writes one static HTML document for each public note plus a static 404 page.
+// The caller is responsible for rendering into a staged output directory and swapping
+// it into place only after the complete build succeeds.
 func Render(dir string, cfg config.Config, site *content.Site) error {
+	return render(dir, cfg, site, RenderOptions{})
+}
+func render(dir string, cfg config.Config, site *content.Site, opts RenderOptions) error {
 	if site == nil {
 		return fmt.Errorf("render: content site is nil")
 	}
@@ -220,6 +248,16 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 	resourceURLs, err := publishThemeAssets(dir, cfg)
 	if err != nil {
 		return err
+	}
+	salt := pageInputs(cfg)
+	cache := loadPageCache(opts.CachePath, opts.PreviousOutput)
+	if cache != nil {
+		defer func() {
+			if opts.Stats != nil {
+				opts.Stats.PageHits = cache.Hits
+				opts.Stats.PageMisses = cache.Misses
+			}
+		}()
 	}
 
 	basePath := cfg.BasePath()
@@ -277,23 +315,31 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 	if err != nil {
 		return err
 	}
-	if err := writeTagPages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation); err != nil {
+	if err := runParallel(renderWorkers(cfg), []func() error{
+		func() error {
+			return writeTagPages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation, cache, salt)
+		},
+		func() error {
+			return writeBrowsePages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation, cache, salt)
+		},
+		func() error {
+			if !cfg.Graph.Enabled || !cfg.Graph.Global {
+				return nil
+			}
+			data := makePage(cfg, navigation.tree(nil), &content.Note{Title: "Note graph"}, publicURL(basePath, "/graph/"), resourceURLs, searchURL, graphURL, "", nil, false, false, true, 1, 1)
+			data.Breadcrumbs = []crumb{{Name: "Graph"}}
+			data.GraphPage = true
+			data.ExplorerEnabled = false
+			graphView := graph.publicGraph(cfg.Graph.MaxNodes)
+			data.GraphNodes = graphFallbackNodes(graphView)
+			data.GraphHasNodes = len(graphView.Nodes) > 0
+			if err := renderPage(dir, "graph/index.html", data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
+				return fmt.Errorf("render graph page: %w", err)
+			}
+			return nil
+		},
+	}); err != nil {
 		return err
-	}
-	if err := writeBrowsePages(dir, cfg, pageTmpl, resourceURLs, notes, searchURL, graphURL, navigation); err != nil {
-		return err
-	}
-	if cfg.Graph.Enabled && cfg.Graph.Global {
-		data := makePage(cfg, navigation.tree(nil), &content.Note{Title: "Note graph"}, publicURL(basePath, "/graph/"), resourceURLs, searchURL, graphURL, "", nil, false, false, true, 1, 1)
-		data.Breadcrumbs = []crumb{{Name: "Graph"}}
-		data.GraphPage = true
-		data.ExplorerEnabled = false
-		graphView := graph.publicGraph(cfg.Graph.MaxNodes)
-		data.GraphNodes = graphFallbackNodes(graphView)
-		data.GraphHasNodes = len(graphView.Nodes) > 0
-		if err := renderAt(dir, "graph/index.html", data, pageTmpl); err != nil {
-			return fmt.Errorf("render graph page: %w", err)
-		}
 	}
 	sequences := make(map[string][]*content.Note)
 	sequenceIndexes := make(map[*content.Note]int)
@@ -304,28 +350,36 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 			sequences[folder] = append(sequences[folder], note)
 		}
 	}
+	noteJobs := make([]func() error, len(notes))
 	for index, note := range notes {
-		out, _ := routePath(note.URL)
-		pageURL := publicURL(basePath, note.URL)
-		localGraphURL := localGraphURLs[index]
-		data := makePage(cfg, navigation.tree(note), note, pageURL, resourceURLs, searchURL, graphURL, localGraphURL, indexPointer(index), false, false, false, 1, 1)
-		sequence := notes
-		sequenceIndex := index
-		if len(cfg.Navigation.Groups) == 0 {
-			// Without a curated order, keep the sequence inside the current folder.
-			sequence = sequences[filepath.Dir(note.RelativePath)]
-			sequenceIndex = sequenceIndexes[note]
+		index, note := index, note
+		noteJobs[index] = func() error {
+			out, _ := routePath(note.URL)
+			pageURL := publicURL(basePath, note.URL)
+			localGraphURL := localGraphURLs[index]
+			data := makePage(cfg, navigation.tree(note), note, pageURL, resourceURLs, searchURL, graphURL, localGraphURL, indexPointer(index), false, false, false, 1, 1)
+			sequence := notes
+			sequenceIndex := index
+			if len(cfg.Navigation.Groups) == 0 {
+				// Without a curated order, keep the sequence inside the current folder.
+				sequence = sequences[filepath.Dir(note.RelativePath)]
+				sequenceIndex = sequenceIndexes[note]
+			}
+			data.Previous, data.Next = adjacentNotes(basePath, sequence, sequenceIndex)
+			data.Related = relatedNotes(basePath, note, byURL, byPath)
+			data.Backlinks = resolvedBacklinks(basePath, note, byURL)
+			data.HTML = template.HTML(note.HTML)
+			if err := renderPage(dir, out, data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
+				return fmt.Errorf("render %s: %w", note.RelativePath, err)
+			}
+			if err := writePreviewCached(dir, out, note, cache); err != nil {
+				return fmt.Errorf("render preview for %s: %w", note.RelativePath, err)
+			}
+			return nil
 		}
-		data.Previous, data.Next = adjacentNotes(basePath, sequence, sequenceIndex)
-		data.Related = relatedNotes(basePath, note, byURL, byPath)
-		data.Backlinks = resolvedBacklinks(basePath, note, byURL)
-		data.HTML = template.HTML(note.HTML)
-		if err := renderAt(dir, out, data, pageTmpl); err != nil {
-			return fmt.Errorf("render %s: %w", note.RelativePath, err)
-		}
-		if err := writePreview(dir, out, note); err != nil {
-			return fmt.Errorf("render preview for %s: %w", note.RelativePath, err)
-		}
+	}
+	if err := runParallel(renderWorkers(cfg), noteJobs); err != nil {
+		return err
 	}
 	if !rootPage {
 		fallback := &content.Note{Title: cfg.Site.Title, Description: cfg.Site.Description}
@@ -339,14 +393,17 @@ func Render(dir string, cfg config.Config, site *content.Site) error {
 		for _, note := range notes[:min(12, len(notes))] {
 			data.HomeNotes = append(data.HomeNotes, navNote{Title: displayTitle(note), URL: publicURL(basePath, note.URL), Path: filepath.ToSlash(note.RelativePath)})
 		}
-		if err := renderAt(dir, "index.html", data, pageTmpl); err != nil {
+		if err := renderPage(dir, "index.html", data, pageTmpl, cache, salt+pageFingerprint(data)); err != nil {
 			return fmt.Errorf("render homepage: %w", err)
 		}
 	}
 	notFound := makePage(cfg, navigation.tree(nil), &content.Note{Title: "Page not found", HTML: `<p>The page you requested does not exist. Use the note explorer or browse published notes to continue.</p>`}, joinURL(basePath, "404.html"), resourceURLs, searchURL, graphURL, "", nil, false, false, false, 1, 1)
 	notFound.NoIndex = true
-	if err := renderAt(dir, "404.html", notFound, pageTmpl); err != nil {
+	if err := renderPage(dir, "404.html", notFound, pageTmpl, cache, salt+pageFingerprint(notFound)); err != nil {
 		return fmt.Errorf("render 404 page: %w", err)
+	}
+	if cache != nil {
+		cache.save(opts.CachePath)
 	}
 	return nil
 }
@@ -514,21 +571,6 @@ func setActive(folder *navFolder, url string) bool {
 	return active
 }
 
-func renderAt(root, rel string, data pageData, pageTmpl *template.Template) error {
-	if rel == "404.html" { // a note route may not shadow the generated not-found document.
-		if _, err := os.Lstat(filepath.Join(root, rel)); err == nil {
-			return fmt.Errorf("generated route collides with 404.html")
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
-	path := filepath.Join(root, filepath.FromSlash(rel))
-	var buf bytes.Buffer
-	if err := pageTmpl.Execute(&buf, data); err != nil {
-		return err
-	}
-	return writeFile(path, buf.Bytes())
-}
 func routePath(route string) (string, error) {
 	if strings.ContainsAny(route, "\\?#") {
 		return "", fmt.Errorf("route contains a backslash, query, or fragment")

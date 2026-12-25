@@ -37,19 +37,27 @@ var generatorIdentity = func() string {
 	return hex.EncodeToString(h.Sum(nil))
 }()
 
+func cacheDir(c config.Config, out string) (string, error) {
+	cache, e := canonical(c.Build.CacheDirectory)
+	if e != nil {
+		return "", e
+	}
+	src, e := canonical(c.Content.Directory)
+	if e != nil {
+		return "", e
+	}
+	if within(src, cache) || within(out, cache) || within(cache, out) || within(cache, src) {
+		return "", fmt.Errorf("cache directory overlaps source or output")
+	}
+	return cache, nil
+}
+
 func cachePath(c config.Config, out string) string {
 	if !c.Build.Incremental {
 		return ""
 	}
-	cache, e := canonical(c.Build.CacheDirectory)
+	cache, e := cacheDir(c, out)
 	if e != nil {
-		return ""
-	}
-	src, e := canonical(c.Content.Directory)
-	if e != nil {
-		return ""
-	}
-	if within(src, cache) || within(out, cache) || within(cache, out) || within(cache, src) {
 		return ""
 	}
 	key := sha256.Sum256([]byte(out))
