@@ -4,7 +4,7 @@ import { Application, Container, Graphics, Text } from "pixi.js";
 
 type GraphNode = { id: number; label: string; url: string; tags: string[]; folder: string; kind: "note" | "tag"; tag: string };
 type GraphEdge = { from: number; to: number };
-type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; truncated?: boolean };
+type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; truncated?: boolean; total?: number };
 type PositionedNode = GraphNode & { x: number; y: number; vx: number; vy: number; fx?: number | null; fy?: number | null; degree: number; index?: number };
 
 function publicURL(value: string, basePath: string): string | null {
@@ -23,7 +23,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   if (!safeDataURL) throw new Error("invalid graph data URL");
   const response = await fetch(safeDataURL, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error("graph data unavailable");
-  const raw = await response.json() as { nodes?: unknown; edges?: unknown; truncated?: unknown };
+  const raw = await response.json() as { nodes?: unknown; edges?: unknown; truncated?: unknown; total?: unknown };
   if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges) || raw.nodes.length > 10000 || raw.edges.length > 100000) throw new Error("invalid graph data");
   const graphNodes: GraphNode[] = raw.nodes.map(value => {
     if (!value || typeof value !== "object") throw new Error("invalid graph node");
@@ -41,7 +41,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     if (!Number.isInteger(row.from) || !Number.isInteger(row.to) || !ids.has(row.from as number) || !ids.has(row.to as number)) throw new Error("invalid graph edge");
     return { from: row.from as number, to: row.to as number };
   });
-  const data: GraphData = { nodes: graphNodes, edges, truncated: raw.truncated === true };
+  const data: GraphData = { nodes: graphNodes, edges, truncated: raw.truncated === true, total: typeof raw.total === "number" ? raw.total : undefined };
   if (data.nodes.length > 1400 || data.edges.length > 12000) throw new Error("graph exceeds the interactive rendering limit");
   const app = new Application();
   await app.init({ canvas, preference: "canvas", backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), width: canvas.clientWidth || 640, height: canvas.clientHeight || 420 });
@@ -281,7 +281,7 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
     const visibleTags = visible.size - visibleNotes;
     const totalTags = data.nodes.length - noteNodes.length;
     const links = data.edges.filter(edge => visible.has(edge.from) && visible.has(edge.to)).length;
-    graphStatus.textContent = `${visibleNotes}/${noteNodes.length} notes${totalTags ? ` · ${visibleTags}/${totalTags} tags` : ""} · ${links} ${links === 1 ? "link" : "links"}`;
+    graphStatus.textContent = `${visibleNotes}/${noteNodes.length} notes${totalTags ? ` · ${visibleTags}/${totalTags} tags` : ""} · ${links} ${links === 1 ? "link" : "links"}${data.truncated && data.total ? ` · showing top ${noteNodes.length} of ${data.total} notes` : data.truncated ? " · showing the configured node limit" : ""}`;
   }
   app.ticker.add(draw);
   function select(node: PositionedNode | undefined): void {
@@ -357,7 +357,6 @@ export async function init(root: HTMLElement, dataURL: string, basePath: string)
   const currentURL = root.dataset.currentUrl || document.body.dataset.currentUrl;
   if (currentURL) select(nodes.find(node => node.url === publicURL(currentURL, basePath)));
   if (data.nodes.length === 0) graphStatus.textContent = "No published notes are available in this graph.";
-  else if (data.truncated) graphStatus.textContent += " · showing the configured node limit";
   graphCanvas.addEventListener("keydown", event => {
     if (event.key === "Escape") { select(undefined); return; }
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)) return;

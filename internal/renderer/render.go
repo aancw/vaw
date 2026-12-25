@@ -40,6 +40,7 @@ type navFolder struct {
 type crumb struct {
 	Name, URL string
 	Notes     []navNote
+	Current   bool
 }
 type tagLabel struct{ Name, URL string }
 type tagEntry struct {
@@ -104,7 +105,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
   {{if .CustomCSSURL}}<link rel="stylesheet" href="{{.CustomCSSURL}}">{{end}}
   <style>:root{--configured-accent:{{.AccentColor}};--reading-width:{{.ContentWidth}}}</style>
 </head>
-<body data-base-path="{{.BasePath}}" data-current-url="{{.URL}}" data-search-index="{{.SearchURL}}" data-search-script="{{.SearchJSURL}}" data-search-fuzzy="{{.SearchFuzzy}}" data-graph-script="{{.GraphJSURL}}" data-diagram-script="{{.DiagramJSURL}}" data-mermaid="{{.MermaidEnabled}}" data-math="{{.MathEnabled}}" data-preview-enabled="{{.PreviewEnabled}}" data-copy-code="{{.CopyCodeEnabled}}" data-link-preview="{{.PreviewEnabled}}">
+<body data-base-path="{{.BasePath}}" data-current-url="{{.URL}}" data-search-index="{{.SearchURL}}" data-search-script="{{.SearchJSURL}}" data-search-fuzzy="{{.SearchFuzzy}}" data-graph-script="{{.GraphJSURL}}" data-diagram-script="{{.DiagramJSURL}}" data-mermaid="{{.MermaidEnabled}}" data-math="{{.MathEnabled}}" data-preview-enabled="{{.PreviewEnabled}}" data-copy-code="{{.CopyCodeEnabled}}" data-link-preview="{{.PreviewEnabled}}" data-browse-url="{{.BrowseURL}}" data-tags-url="{{.TagsURL}}" data-graph-page-url="{{.GraphPageURL}}">
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar{{if .ExplorerEnabled}} has-explorer{{end}}">
     <div class="brand-area">
@@ -149,7 +150,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{}).
       <article>
         {{if and .TOCEnabled .Headings}}<details class="mobile-toc"><summary>On this page</summary><nav class="toc" aria-label="On this page">{{template "outline" .Headings}}</nav></details>{{end}}
         {{if and .BreadcrumbsEnabled .Breadcrumbs}}<nav class="breadcrumbs" aria-label="Breadcrumb">
-          <a href="{{.HomeURL}}">Home</a>{{range .Breadcrumbs}}<span aria-hidden="true">/</span>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else if .Notes}}<details class="breadcrumb-folder"><summary>{{.Name}}</summary><nav class="breadcrumb-folder-menu" aria-label="{{.Name}} notes">{{range .Notes}}<a href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav></details>{{else}}<span>{{.Name}}</span>{{end}}{{end}}
+          <a href="{{.HomeURL}}">Home</a>{{range $i, $c := .Breadcrumbs}}<span aria-hidden="true">/</span>{{if $c.Current}}<details class="breadcrumb-folder" aria-current="page"><summary>{{$c.Name}}</summary>{{if $c.Notes}}<nav class="breadcrumb-folder-menu" aria-label="{{$c.Name}} notes">{{range $c.Notes}}<a href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>{{end}}</details>{{else if $c.URL}}<a href="{{$c.URL}}">{{$c.Name}}</a>{{else if $c.Notes}}<details class="breadcrumb-folder"><summary>{{$c.Name}}</summary><nav class="breadcrumb-folder-menu" aria-label="{{$c.Name}} notes">{{range $c.Notes}}<a href="{{.URL}}" title="{{.Title}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav></details>{{else}}<span>{{$c.Name}}</span>{{end}}{{end}}
         </nav>{{end}}
         <header class="article-header">
           <h1>{{.Title}}</h1>
@@ -479,7 +480,7 @@ func makePage(cfg config.Config, root *navFolder, note *content.Note, pageURL st
 					}
 				}
 			}
-			item := crumb{Name: part}
+			item := crumb{Name: part, Current: len(data.Breadcrumbs) == len(parts)-2}
 			if child != nil {
 				item.Notes = append([]navNote(nil), child.Notes...)
 			}

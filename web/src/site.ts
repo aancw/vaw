@@ -183,7 +183,17 @@ async function openSearch(): Promise<void> {
 }
 searchButton?.addEventListener("click", () => void openSearch());
 document.addEventListener("keydown", event => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); void openSearch(); }
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+  if (event.key.toLowerCase() === "k") { event.preventDefault(); void openSearch(); return; }
+  const targets: Record<string, string | undefined> = {
+    "1": body.dataset.browseUrl,
+    "2": body.dataset.graphPageUrl,
+    "3": body.dataset.tagsUrl,
+  };
+  const url = targets[event.key];
+  if (url && !(event.key === "3" && !document.querySelector(".site-links a[href*='tags'], .mobile-site-links a[href*='tags'], .mobile-standalone-links a[href*='tags']"))) { event.preventDefault(); location.assign(url); }
 });
 
 document.querySelectorAll<HTMLElement>(".graph-stage[data-graph-url]").forEach(stage => {
@@ -324,6 +334,33 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
   if (!list) return;
   const tags = list.classList.contains("tag-index");
   const items = [...list.querySelectorAll<HTMLElement>(":scope > li")];
+  const storageKey = `vaw-archive-${location.pathname}`;
+  type ArchiveState = { query: string; sort: string; folder: string; tag: string };
+  const loadState = (): ArchiveState => {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        return {
+          query: typeof record.query === "string" ? record.query : "",
+          sort: typeof record.sort === "string" ? record.sort : "name",
+          folder: typeof record.folder === "string" ? record.folder : "",
+          tag: typeof record.tag === "string" ? record.tag : "",
+        };
+      }
+    } catch { /* ignore corrupt state */ }
+    return { query: "", sort: "name", folder: "", tag: "" };
+  };
+  const saveState = (): void => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({
+        query: input.value,
+        sort: sort.value,
+        folder: folderFilter?.value ?? "",
+        tag: tagFilter?.value ?? "",
+      }));
+    } catch { /* Storage is best-effort. */ }
+  };
   const controls = document.createElement("div");
   controls.className = "archive-controls";
   if (tags) controls.classList.add("tag-controls");
@@ -396,7 +433,13 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
       : `${matching.length} ${matching.length === 1 ? "note" : "notes"} on this page`;
     empty.hidden = matching.length > 0;
     clear.hidden = !query && !folderFilter?.value && !tagFilter?.value;
+    saveState();
   };
+  const saved = loadState();
+  input.value = saved.query;
+  if ([...sort.options].some(option => option.value === saved.sort)) sort.value = saved.sort;
+  if (folderFilter && [...folderFilter.options].some(option => option.value === saved.folder)) folderFilter.value = saved.folder;
+  if (tagFilter && [...tagFilter.options].some(option => option.value === saved.tag)) tagFilter.value = saved.tag;
   input.addEventListener("input", update);
   sort.addEventListener("change", update);
   folderFilter?.addEventListener("change", update);
@@ -405,6 +448,8 @@ document.querySelectorAll<HTMLElement>(".archive-list").forEach(archive => {
     input.value = "";
     if (folderFilter) folderFilter.value = "";
     if (tagFilter) tagFilter.value = "";
+    sort.value = "name";
+    try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
     update();
     input.focus();
   });

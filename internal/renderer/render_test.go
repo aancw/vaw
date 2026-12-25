@@ -63,7 +63,7 @@ func TestRenderStaticPagesWithBasePath(t *testing.T) {
 	if strings.Contains(string(page), `href="/knowledge-base/Research/"`) {
 		t.Fatal("breadcrumb links to a folder route that is not generated")
 	}
-	if !strings.Contains(string(page), `<details class="breadcrumb-folder"><summary>Research</summary>`) || !strings.Contains(string(page), `href="/knowledge-base/research/source/" title="Source &lt;note&gt;" aria-current="page">Source &lt;note&gt;</a>`) {
+	if !strings.Contains(string(page), `<details class="breadcrumb-folder" aria-current="page"><summary>Research</summary>`) || !strings.Contains(string(page), `href="/knowledge-base/research/source/" title="Source &lt;note&gt;" aria-current="page">Source &lt;note&gt;</a>`) {
 		t.Fatal("folder breadcrumb should offer a menu of notes in that folder")
 	}
 	homePage, _ := os.ReadFile(filepath.Join(dir, "index.html"))

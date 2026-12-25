@@ -429,6 +429,7 @@ html[data-theme="dark"] .chroma .nc, html[data-theme="dark"] .chroma .nn, html[d
 .search-dialog > p { margin: .6rem .9rem; color: var(--muted); font-size: .76rem; }
 .search-dialog #search-results { max-height: none; overflow: visible; margin: 0; padding: 0 .7rem; list-style: none; }
 .search-result { display: grid; gap: .3rem; margin: .2rem 0; padding: .75rem .8rem; border-radius: .35rem; color: var(--text); cursor: pointer; }
+.search-recents-heading { margin: .4rem .2rem .2rem; color: var(--muted); font-size: .72rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .search-result.selected, .search-result[aria-selected="true"], .search-result:hover { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .search-result strong { font-size: .95rem; }
 .search-path, .search-excerpt, .search-tags { color: var(--muted); font-size: .82rem; }

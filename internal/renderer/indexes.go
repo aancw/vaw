@@ -48,6 +48,9 @@ type graphData struct {
 	Nodes     []graphNode `json:"nodes"`
 	Edges     []graphEdge `json:"edges"`
 	Truncated bool        `json:"truncated,omitempty"`
+	// Total is the number of note nodes before any size limit was applied.
+	// The UI uses it to report how many notes a truncated graph omits.
+	Total int `json:"total,omitempty"`
 }
 type relationshipGraph struct {
 	nodes     []graphNode
@@ -228,7 +231,8 @@ func (g relationshipGraph) publicGraph(maxNodes int) graphData {
 		}
 		return degree[a] > degree[b]
 	})
-	truncated := len(selected) > maxNodes
+	total := len(selected)
+	truncated := total > maxNodes
 	if truncated {
 		selected = selected[:maxNodes]
 	}
@@ -272,7 +276,7 @@ func (g relationshipGraph) publicGraph(maxNodes int) graphData {
 		}
 		return aa < bb
 	})
-	data := graphData{Truncated: truncated, Nodes: []graphNode{}, Edges: []graphEdge{}}
+	data := graphData{Truncated: truncated, Total: total, Nodes: []graphNode{}, Edges: []graphEdge{}}
 	for _, id := range selected {
 		data.Nodes = append(data.Nodes, g.nodes[id])
 	}
@@ -331,7 +335,7 @@ func (g relationshipGraph) localGraph(id, depth int) graphData {
 		}
 		return left < right
 	})
-	data := graphData{Truncated: truncated, Nodes: []graphNode{}, Edges: []graphEdge{}}
+	data := graphData{Truncated: truncated, Total: len(g.nodes), Nodes: []graphNode{}, Edges: []graphEdge{}}
 	for _, noteID := range ids {
 		data.Nodes = append(data.Nodes, g.nodes[noteID])
 	}

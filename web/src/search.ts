@@ -2,6 +2,23 @@ type SearchDoc = { title: string; url: string; aliases: string[]; headings: stri
 type SearchManifest = { version: number; shards: string[]; count: number };
 type Match = { doc: SearchDoc; score: number; excerpt: string };
 let indexPromise: Promise<SearchDoc[]> | undefined;
+const RECENT_KEY = "vaw-search-recents";
+const MAX_RECENTS = 5;
+function loadRecents(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string" && value.length > 0).slice(0, MAX_RECENTS) : [];
+  } catch { return []; }
+}
+function saveRecent(query: string): void {
+  const trimmed = query.trim();
+  if (!trimmed) return;
+  const recents = [trimmed, ...loadRecents().filter(value => value.toLocaleLowerCase() !== trimmed.toLocaleLowerCase())].slice(0, MAX_RECENTS);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recents)); } catch { /* Recents are best-effort. */ }
+}
+function clearRecents(): void {
+  try { localStorage.removeItem(RECENT_KEY); } catch { /* ignore */ }
+}
 
 const normalize = (value: string): string => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
 function publicURL(value: string, basePath: string): string | null {
@@ -131,7 +148,7 @@ export function init(dialog: HTMLDialogElement, input: HTMLInputElement, results
     const currentRequest = ++request;
     const query = normalize(input.value);
     results.replaceChildren(); selected = -1; input.removeAttribute("aria-activedescendant");
-    if (!query) { status.textContent = "Search published notes by title, heading, tag, or content."; return; }
+    if (!query) { status.textContent = "Search published notes by title, heading, tag, or content."; showRecents(); return; }
     status.textContent = "Loading the local search index…";
 	    let pending: Promise<SearchDoc[]>;
 	    try { pending = docsPromise ??= loadIndex(indexURL, basePath); }
@@ -146,6 +163,28 @@ export function init(dialog: HTMLDialogElement, input: HTMLInputElement, results
     status.textContent = matches.length ? `${matches.length} result${matches.length === 1 ? "" : "s"}${matches.length > 30 ? "; showing the first 30" : ""}. Use arrow keys to move and Enter to open.` : "No matching notes. Try a title, tag, or another term.";
   };
   input.addEventListener("input", () => { window.clearTimeout(timer); timer = window.setTimeout(() => void render(), 90); });
+
+  function showRecents(): void {
+    const recents = loadRecents();
+    if (!recents.length) return;
+    const heading = document.createElement("li");
+    heading.className = "search-recents-heading";
+    heading.textContent = "Recent searches";
+    results.append(heading);
+    recents.forEach((recent, i) => {
+      const item = document.createElement("li");
+      item.role = "option";
+      item.setAttribute("aria-selected", "false");
+      item.id = `search-recent-${i}`;
+      item.className = "search-result search-recent";
+      item.dataset.query = recent;
+      const title = document.createElement("strong");
+      title.textContent = recent;
+      item.append(title);
+      results.append(item);
+    });
+    status.textContent = `${recents.length} recent search${recents.length === 1 ? "" : "es"}. Type to search, or pick a recent search.`;
+  }
   input.addEventListener("keydown", event => {
     if (event.key !== "Escape" || !dialog.open) return;
     // Search inputs use Escape to clear their value by default. Close the dialog
@@ -158,13 +197,20 @@ export function init(dialog: HTMLDialogElement, input: HTMLInputElement, results
     const items = [...results.querySelectorAll<HTMLLIElement>(".search-result")];
     if (event.key === "ArrowDown" && items.length) { event.preventDefault(); selected = Math.min(items.length - 1, selected + 1); input.setAttribute("aria-activedescendant", items[selected].id); items.forEach((item, i) => { const active = i === selected; item.classList.toggle("selected", active); item.setAttribute("aria-selected", String(active)); }); items[selected].scrollIntoView({ block: "nearest" }); }
     else if (event.key === "ArrowUp" && items.length) { event.preventDefault(); selected = Math.max(0, selected - 1); input.setAttribute("aria-activedescendant", items[selected].id); items.forEach((item, i) => { const active = i === selected; item.classList.toggle("selected", active); item.setAttribute("aria-selected", String(active)); }); items[selected].scrollIntoView({ block: "nearest" }); }
-    else if (event.key === "Enter" && items.length) { event.preventDefault(); const url = items[Math.max(0, selected)]?.dataset.url; if (url) location.assign(url); }
+    else if (event.key === "Enter" && items.length) { event.preventDefault(); saveRecent(input.value); const url = items[Math.max(0, selected)]?.dataset.url; if (url) location.assign(url); }
   });
   results.addEventListener("click", event => {
+    const recent = (event.target as Element | null)?.closest<HTMLLIElement>(".search-recent");
+    if (recent?.dataset.query) {
+      input.value = recent.dataset.query;
+      input.focus();
+      void render();
+      return;
+    }
     const item = (event.target as Element | null)?.closest<HTMLLIElement>(".search-result");
-    if (item?.dataset.url) location.assign(item.dataset.url);
+    if (item?.dataset.url) { saveRecent(input.value); location.assign(item.dataset.url); }
   });
-  dialog.addEventListener("close", () => { ++request; window.clearTimeout(timer); input.value = ""; results.replaceChildren(); status.textContent = ""; input.removeAttribute("aria-activedescendant"); document.querySelector<HTMLButtonElement>(".search-open")?.focus(); });
+  dialog.addEventListener("close", () => { ++request; window.clearTimeout(timer); input.value = ""; results.replaceChildren(); status.textContent = ""; input.removeAttribute("aria-activedescendant"); clearRecents(); document.querySelector<HTMLButtonElement>(".search-open")?.focus(); });
   void render();
 }
 
