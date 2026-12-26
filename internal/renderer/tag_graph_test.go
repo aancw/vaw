@@ -1,6 +1,8 @@
 package renderer
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -257,5 +259,83 @@ func TestNestedFrontmatterTagsProduceHubsAndTagPages(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tags", "area", "health", "index.html")); err != nil {
 		t.Fatalf("nested tag page missing: %v", err)
+	}
+}
+
+func localGraphFor(t *testing.T, notes []*content.Note, url string) graphData {
+	t.Helper()
+	dir := t.TempDir()
+	if err := Render(dir, config.Defaults(), &content.Site{Notes: notes}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "graph", "local", localGraphName(url)))
+	if err != nil {
+		t.Fatalf("local graph for %s missing: %v", url, err)
+	}
+	var data graphData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func localGraphName(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return hex.EncodeToString(sum[:12]) + ".json"
+}
+
+func TestLocalGraphExpandsSharedTags(t *testing.T) {
+	notes := []*content.Note{
+		{RelativePath: "a.md", URL: "/a/", Title: "A", Tags: []string{"shared"}},
+		{RelativePath: "b.md", URL: "/b/", Title: "B", Tags: []string{"shared"}},
+		{RelativePath: "c.md", URL: "/c/", Title: "C", Tags: []string{"other"}},
+	}
+	data := localGraphFor(t, notes, "/a/")
+	titles := map[string]bool{}
+	for _, node := range data.Nodes {
+		titles[node.Label] = true
+	}
+	if !titles["B"] {
+		t.Fatalf("tag-only note should reach its tag-mate B, got nodes %+v", data.Nodes)
+	}
+	if titles["C"] {
+		t.Fatalf("unrelated note C leaked into the local graph: %+v", data.Nodes)
+	}
+	if len(data.Edges) == 0 {
+		t.Fatal("tag expansion produced no edges")
+	}
+}
+
+func TestLocalGraphPrefersNoteLinksOverTags(t *testing.T) {
+	notes := []*content.Note{
+		{RelativePath: "a.md", URL: "/a/", Title: "A", Tags: []string{"shared"}, Links: []content.Link{{Target: "b.md", URL: "/b/"}}},
+		{RelativePath: "b.md", URL: "/b/", Title: "B", Tags: []string{"shared"}},
+		{RelativePath: "c.md", URL: "/c/", Title: "C", Tags: []string{"shared"}},
+	}
+	data := localGraphFor(t, notes, "/a/")
+	ids := map[string]int{}
+	seen := map[string]bool{}
+	for _, node := range data.Nodes {
+		ids[node.Label] = node.ID
+		seen[node.Label] = true
+	}
+	if !seen["A"] || !seen["B"] || !seen["C"] {
+		t.Fatalf("expected A, B, and C in the local graph, got %+v", data.Nodes)
+	}
+	aID, bID := ids["A"], ids["B"]
+	linkEdges, tagEdges := 0, 0
+	for _, edge := range data.Edges {
+		if edge.Kind == "link" && ((edge.From == aID && edge.To == bID) || (edge.From == bID && edge.To == aID)) {
+			linkEdges++
+		}
+		if edge.Kind == "tag" {
+			tagEdges++
+		}
+	}
+	if linkEdges != 1 {
+		t.Fatalf("A and B should be joined by exactly one link edge, got %d; edges=%+v", linkEdges, data.Edges)
+	}
+	if tagEdges == 0 {
+		t.Fatalf("tag hub should still connect C, got no tag edges: %+v", data.Edges)
 	}
 }

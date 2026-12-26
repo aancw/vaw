@@ -41,8 +41,9 @@ type graphNode struct {
 	Tag    string   `json:"tag,omitempty"`
 }
 type graphEdge struct {
-	From int `json:"from"`
-	To   int `json:"to"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+	Kind string `json:"kind,omitempty"`
 }
 type graphData struct {
 	Nodes     []graphNode `json:"nodes"`
@@ -140,7 +141,7 @@ func buildRelationshipGraph(basePath string, notes []*content.Note, includeTags 
 			}
 			seen[key] = struct{}{}
 			edgeIndex := len(g.edges)
-			g.edges = append(g.edges, graphEdge{From: from, To: to})
+			g.edges = append(g.edges, graphEdge{From: from, To: to, Kind: "link"})
 			g.incident[from] = append(g.incident[from], edgeIndex)
 			g.incident[to] = append(g.incident[to], edgeIndex)
 			g.adjacency[from] = append(g.adjacency[from], to)
@@ -178,7 +179,7 @@ func buildRelationshipGraph(basePath string, notes []*content.Note, includeTags 
 				}
 				seen[pair] = struct{}{}
 				edgeIndex := len(g.edges)
-				g.edges = append(g.edges, graphEdge{From: from, To: id})
+				g.edges = append(g.edges, graphEdge{From: from, To: id, Kind: "tag"})
 				g.incident[from] = append(g.incident[from], edgeIndex)
 				g.incident[id] = append(g.incident[id], edgeIndex)
 				g.adjacency[from] = append(g.adjacency[from], id)
@@ -296,29 +297,108 @@ func (g relationshipGraph) localGraph(id, depth int) graphData {
 		return graphData{}
 	}
 	selected := map[int]bool{id: true}
-	frontier := []int{id}
 	edgeSet := make(map[int]bool)
 	truncated := false
+	// hasLink reports whether a and b are joined by a note link edge.
+	hasLink := func(a, b int) bool {
+		for _, edgeIndex := range g.incident[a] {
+			if g.edges[edgeIndex].Kind != "link" {
+				continue
+			}
+			other := g.edges[edgeIndex].From
+			if other == a {
+				other = g.edges[edgeIndex].To
+			}
+			if other == b {
+				return true
+			}
+		}
+		return false
+	}
+	// add marks neighbor selected and records the edge, respecting the cap.
+	add := func(neighbor, edgeIndex int, next *[]int) bool {
+		if selected[neighbor] {
+			edgeSet[edgeIndex] = true
+			return true
+		}
+		if len(selected) >= maxLocalGraphNodes {
+			truncated = true
+			return false
+		}
+		selected[neighbor] = true
+		*next = append(*next, neighbor)
+		edgeSet[edgeIndex] = true
+		return true
+	}
+	frontier := []int{id}
 	for level := 0; level < depth && len(frontier) > 0 && len(selected) < maxLocalGraphNodes; level++ {
 		next := []int{}
+		// First pass: follow note link edges only. Direct links always win
+		// over tag connections for the same neighbor.
 		for _, current := range frontier {
+			if g.nodes[current].Kind == "tag" {
+				continue
+			}
 			for _, edgeIndex := range g.incident[current] {
-				edge := g.edges[edgeIndex]
-				neighbor := edge.From
-				if neighbor == current {
-					neighbor = edge.To
-				}
-				if selected[neighbor] {
-					edgeSet[edgeIndex] = true
+				if g.edges[edgeIndex].Kind != "link" {
 					continue
 				}
-				if len(selected) >= maxLocalGraphNodes {
-					truncated = true
+				other := g.edges[edgeIndex].From
+				if other == current {
+					other = g.edges[edgeIndex].To
+				}
+				if !add(other, edgeIndex, &next) {
 					break
 				}
-				selected[neighbor] = true
-				next = append(next, neighbor)
-				edgeSet[edgeIndex] = true
+			}
+		}
+		// Second pass: follow tag hubs for every note in the frontier. A
+		// neighbor already joined by a note link keeps the link edge, so
+		// tag spokes to linked notes are skipped below.
+		for _, current := range frontier {
+			if g.nodes[current].Kind == "tag" {
+				continue
+			}
+			for _, edgeIndex := range g.incident[current] {
+				if g.edges[edgeIndex].Kind != "tag" {
+					continue
+				}
+				hub := g.edges[edgeIndex].From
+				if hub == current {
+					hub = g.edges[edgeIndex].To
+				}
+				if !add(hub, edgeIndex, &next) {
+					break
+				}
+			}
+			// Expand the hub in the same level so a tag-only note reaches
+			// the other notes sharing the tag, not just the hub itself.
+			for _, edgeIndex := range g.incident[current] {
+				if g.edges[edgeIndex].Kind != "tag" {
+					continue
+				}
+				hub := g.edges[edgeIndex].From
+				if hub == current {
+					hub = g.edges[edgeIndex].To
+				}
+				if !selected[hub] {
+					continue
+				}
+				for _, spoke := range g.incident[hub] {
+					if g.edges[spoke].Kind != "tag" {
+						continue
+					}
+					other := g.edges[spoke].From
+					if other == hub {
+						other = g.edges[spoke].To
+					}
+					if other == current || hasLink(id, other) {
+						continue
+					}
+					if !add(other, spoke, &next) {
+						break
+					}
+				}
 			}
 		}
 		frontier = next
@@ -349,6 +429,9 @@ func (g relationshipGraph) localGraph(id, depth int) graphData {
 	}
 	return data
 }
+
+
+
 
 func writeGraphData(output, basePath string, cfg config.Config, notes []*content.Note, g relationshipGraph) (string, map[int]string, error) {
 	localURLs := make(map[int]string)

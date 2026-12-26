@@ -16,9 +16,6 @@ function saveRecent(query: string): void {
   const recents = [trimmed, ...loadRecents().filter(value => value.toLocaleLowerCase() !== trimmed.toLocaleLowerCase())].slice(0, MAX_RECENTS);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(recents)); } catch { /* Recents are best-effort. */ }
 }
-function clearRecents(): void {
-  try { localStorage.removeItem(RECENT_KEY); } catch { /* ignore */ }
-}
 
 const normalize = (value: string): string => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
 function publicURL(value: string, basePath: string): string | null {
@@ -165,25 +162,7 @@ export function init(dialog: HTMLDialogElement, input: HTMLInputElement, results
   input.addEventListener("input", () => { window.clearTimeout(timer); timer = window.setTimeout(() => void render(), 90); });
 
   function showRecents(): void {
-    const recents = loadRecents();
-    if (!recents.length) return;
-    const heading = document.createElement("li");
-    heading.className = "search-recents-heading";
-    heading.textContent = "Recent searches";
-    results.append(heading);
-    recents.forEach((recent, i) => {
-      const item = document.createElement("li");
-      item.role = "option";
-      item.setAttribute("aria-selected", "false");
-      item.id = `search-recent-${i}`;
-      item.className = "search-result search-recent";
-      item.dataset.query = recent;
-      const title = document.createElement("strong");
-      title.textContent = recent;
-      item.append(title);
-      results.append(item);
-    });
-    status.textContent = `${recents.length} recent search${recents.length === 1 ? "" : "es"}. Type to search, or pick a recent search.`;
+    renderRecents(results, status);
   }
   input.addEventListener("keydown", event => {
     if (event.key !== "Escape" || !dialog.open) return;
@@ -210,8 +189,34 @@ export function init(dialog: HTMLDialogElement, input: HTMLInputElement, results
     const item = (event.target as Element | null)?.closest<HTMLLIElement>(".search-result");
     if (item?.dataset.url) { saveRecent(input.value); location.assign(item.dataset.url); }
   });
-  dialog.addEventListener("close", () => { ++request; window.clearTimeout(timer); input.value = ""; results.replaceChildren(); status.textContent = ""; input.removeAttribute("aria-activedescendant"); clearRecents(); document.querySelector<HTMLButtonElement>(".search-open")?.focus(); });
+  dialog.addEventListener("close", () => { ++request; window.clearTimeout(timer); input.value = ""; results.replaceChildren(); status.textContent = ""; input.removeAttribute("aria-activedescendant"); document.querySelector<HTMLButtonElement>(".search-open")?.focus(); });
   void render();
 }
 
-(window as any).VawSearch = { init };
+export function prefetch(indexURL: string, basePath: string): void {
+  void loadIndex(indexURL, basePath).catch(() => undefined);
+}
+
+export function renderRecents(results: HTMLElement, status: HTMLElement): void {
+  const recents = loadRecents();
+  if (!recents.length) return;
+  const heading = document.createElement("li");
+  heading.className = "search-recents-heading";
+  heading.textContent = "Recent searches";
+  results.append(heading);
+  recents.forEach((recent, i) => {
+    const item = document.createElement("li");
+    item.role = "option";
+    item.setAttribute("aria-selected", "false");
+    item.id = `search-recent-${i}`;
+    item.className = "search-result search-recent";
+    item.dataset.query = recent;
+    const title = document.createElement("strong");
+    title.textContent = recent;
+    item.append(title);
+    results.append(item);
+  });
+  status.textContent = `${recents.length} recent search${recents.length === 1 ? "" : "es"}. Type to search, or pick a recent search.`;
+}
+
+(window as any).VawSearch = { init, prefetch, showRecents: renderRecents };

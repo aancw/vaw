@@ -1,4 +1,4 @@
-type SearchModule = { init(dialog: HTMLDialogElement, input: HTMLInputElement, results: HTMLElement, status: HTMLElement, indexURL: string, fuzzy: boolean, basePath: string): void };
+type SearchModule = { init(dialog: HTMLDialogElement, input: HTMLInputElement, results: HTMLElement, status: HTMLElement, indexURL: string, fuzzy: boolean, basePath: string): void; prefetch(indexURL: string, basePath: string): void; showRecents(results: HTMLElement, status: HTMLElement): void };
 type GraphModule = { init(root: HTMLElement, dataURL: string, basePath: string): Promise<void> };
 type DiagramModule = { init(root: ParentNode, mermaidEnabled: boolean, mathEnabled: boolean): Promise<void> };
 declare global {
@@ -167,20 +167,34 @@ searchDialog?.addEventListener("click", event => {
   }
 });
 let searchLoad: Promise<SearchModule> | undefined;
+async function loadSearchModule(): Promise<SearchModule> {
+  if (!searchLoad) {
+    const script = body.dataset.searchScript;
+    if (!script) throw new Error("search script unavailable");
+    searchLoad = loadScript<SearchModule>(script, "VawSearch");
+  }
+  return searchLoad;
+}
+async function warmSearch(): Promise<void> {
+  try {
+    const module = await loadSearchModule();
+    module.prefetch(body.dataset.searchIndex ?? "", body.dataset.basePath ?? "/");
+  } catch { /* Prefetch is best-effort; opening search reports failures. */ }
+}
 async function openSearch(): Promise<void> {
   if (!searchDialog || !searchInput || !searchResults || !searchStatus) return;
   if (!searchDialog.open) searchDialog.showModal();
-  searchInput.focus();
-  if (!searchLoad) {
-    const script = body.dataset.searchScript;
-    if (!script) return;
-    searchLoad = loadScript<SearchModule>(script, "VawSearch");
-  }
   try {
-    const module = await searchLoad;
+    const module = await loadSearchModule();
     module.init(searchDialog, searchInput, searchResults, searchStatus, body.dataset.searchIndex ?? "", body.dataset.searchFuzzy === "true", body.dataset.basePath ?? "/");
+    // init is a no-op after the first open, so show the saved history again.
+    if (searchInput.value.trim() === "") { searchResults.replaceChildren(); module.showRecents(searchResults, searchStatus); }
   } catch { searchLoad = undefined; searchStatus.textContent = "Search could not be loaded. Try again after refreshing this page."; }
 }
+// Warm the module on hover/focus so the first search has no wait. The
+// promise is shared with openSearch, so this costs nothing extra.
+searchButton?.addEventListener("pointerenter", () => { void warmSearch(); });
+searchButton?.addEventListener("focus", () => { void warmSearch(); });
 searchButton?.addEventListener("click", () => void openSearch());
 document.addEventListener("keydown", event => {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -200,9 +214,10 @@ document.querySelectorAll<HTMLElement>(".graph-stage[data-graph-url]").forEach(s
   const load = () => {
     const script = body.dataset.graphScript;
     if (!script) return;
+    const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "Loading graph…";
     void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(error => {
       console.error("vaw: global graph failed to initialize", error);
-      const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "The graph could not be loaded.";
+      if (status) status.textContent = "The graph could not be loaded.";
     });
   };
   if ("IntersectionObserver" in window) new IntersectionObserver((entries, observer) => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); load(); } }).observe(stage);
@@ -212,9 +227,10 @@ document.querySelectorAll<HTMLElement>(".local-graph[data-graph-url]").forEach(s
   const load = () => {
     const script = body.dataset.graphScript;
     if (!script) return;
+    const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "Loading graph…";
     void loadScript<GraphModule>(script, "VawGraph").then(module => module.init(stage, stage.dataset.graphUrl ?? "", body.dataset.basePath ?? "/")).catch(error => {
       console.error("vaw: local graph failed to initialize", error);
-      const status = stage.querySelector<HTMLElement>(".graph-status"); if (status) status.textContent = "The local graph could not be loaded.";
+      if (status) status.textContent = "The local graph could not be loaded.";
     });
   };
   if ("IntersectionObserver" in window) new IntersectionObserver((entries, observer) => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); load(); } }).observe(stage);
